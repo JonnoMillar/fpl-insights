@@ -232,6 +232,10 @@ def cmd_dashboard(args, cfg):
         pj.write_text(json.dumps(data["projections"], separators=(",", ":")),
                       encoding="utf-8")
         print(f"wrote {pj}  ({len(data['projections']['xp'])} players)")
+        # The Claude phone widget reads this; see widget_feed.
+        wj = out.with_name("widget.json")
+        wj.write_text(json.dumps(data["widget"], separators=(",", ":")), encoding="utf-8")
+        print(f"wrote {wj}  ({wj.stat().st_size} bytes)")
 
     removed = fplapi.prune_cache()
     if removed:

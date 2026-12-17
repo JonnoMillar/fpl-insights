@@ -41,6 +41,7 @@ import scout
 import season
 import ticker
 import transfers
+import widget_feed
 from analysis import f
 from cards_common import LOGO_SVG, e, hook, icon
 from cards_squad import team_news, pick_team_pitch, pitch, squad_table
@@ -1233,6 +1234,9 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
         "projections": projections_export(ctx, proj if advice_supported else {},
                                           next_gw if advice_supported else None,
                                           market if advice_supported else {}, baselines, eps_by_id if advice_supported else {}),
+        "widget": widget_feed.export(ctx, next_gw if advice_supported else None,
+                                     action if advice_supported else {}, captains,
+                                     xi, bench, pw),
         "overall_rank": meta.get("summary_overall_rank"),
         "gw_average": gw_average,
         "rank_move": rank_move,
