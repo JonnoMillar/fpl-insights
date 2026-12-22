@@ -2,6 +2,15 @@
 
 Last updated: 25 November 2026 (Squad opening stage published to origin/main and live). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
 
+## Top 10k card, built 22 December 2026 (branch `feature/top10k`, not pushed)
+
+Replaces the proven-manager card, which was hidden (44 of the top 250 qualified, it needed 50). Scout tab.
+
+- `elite.py`: random 1,000 of the top 10k saved after a finished gameweek, squads read after the next deadline. State in `top10k.json`, committed by CI (added to the workflow's `git add`).
+- The committed file is a first run: GW16 sample with GW16 squads. From GW17 it uses the saved GW16 sample.
+- Verified on live GW16 data: 150 tests, `git diff --check`, full build (1,000 squads read), Playwright at 1440 and 375 (no page overflow or console errors).
+- A fetch of about 1,200 requests at 0.06 s each, so roughly 70-90 s once a gameweek. The first GW17 CI run is unverified.
+
 ## Squad opening stage, published 25 November 2026 (`1a78d90`, CI rebuild `9338ea5`, live)
 
 Jonno: the first five cards (score, Season, Up next, next move, captain) were "a jumbled mess of colours", flat uniform fills, no hierarchy. Replaced by one night stage in `render()` (`hero_html`; CSS block "Squad tab: the opening stage"):

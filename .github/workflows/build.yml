@@ -78,7 +78,7 @@ jobs:
         run: |
           git config user.name  "fpl-insights bot"
           git config user.email "actions@github.com"
-          git add -f dashboard-artifact.html price_history.json projections.json widget.json
+          git add -f dashboard-artifact.html price_history.json projections.json widget.json top10k.json
           if git diff --cached --quiet; then
             echo "no change to publish"
           else

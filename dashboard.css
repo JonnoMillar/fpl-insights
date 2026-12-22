@@ -2434,3 +2434,7 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .cut[data-player]:active{transform:scale(1.01)}
 .bench-slot .cut[data-player]:active{transform:translateX(-50%) scale(1.01)}
 .face[data-player]:active,.df-photo[data-player]:active,.rv-photo[data-player]:active{transform:scale(1.02)}
+
+/* Top 10k: all four columns fit a phone. */
+@media(max-width:480px){.tk th,.tk td{padding-left:4px; padding-right:4px}
+  .tk th{letter-spacing:0}}

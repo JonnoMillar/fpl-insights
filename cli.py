@@ -295,9 +295,8 @@ def main(argv=None):
     d.add_argument("--league", type=int)
     d.add_argument("--gw", type=int)
     d.add_argument("--out", default="dashboard.html")
-    d.add_argument("--elite", type=int, default=250, metavar="N",
-                   help="how many current top-ranked managers to check for a "
-                        "proven (top-100k last season) history (0 disables it)")
+    d.add_argument("--elite", type=int, default=1000, metavar="N",
+                   help="managers sampled from the top 10k (0 disables it)")
     d.add_argument("--open", action="store_true", help="open it in your browser")
     d.add_argument("--artifact", action="store_true",
                    help="also write the complete static-hosting copy")

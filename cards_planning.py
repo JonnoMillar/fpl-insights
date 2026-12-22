@@ -1,5 +1,5 @@
 """Cards for the Planning tab (chips, prices), plus the captain comparison
-shown on Squad and the proven-manager ownership shown on Scout."""
+shown on Squad and the top-10k ownership shown on Scout."""
 
 
 import components
@@ -65,59 +65,62 @@ def price_watch_card(pw):
     )
 
 
+CHIP_NAMES = {"3xc": "Triple captain", "bboost": "Bench boost",
+              "freehit": "Free hit", "wildcard": "Wildcard"}
+
+
 def elite_card(res, ctx):
-    """What proven managers own, against what everyone owns. Shown on the
-    Scout tab, and not at all until enough proven managers are in the top
-    ranks: a card that only says it has nothing to show is noise."""
-    if not res or res.get("insufficient"):
+    """What a sample of the top 10k own, against everyone and against you.
+    Shown on the Scout tab, and not at all without data."""
+    if not res:
         return ""
-    caveat = (
-        f" Read from {res['managers']} proven managers, so each figure "
-        f"carries about &plusmn;{res['moe']:.1f} points at 95% confidence."
+    about = (
+        f"A random sample of the top 10,000 as ranked after gameweek "
+        f"{res['cohort_event']}, with their squads for gameweek {res['event']}. "
+        f"Each share is within about {res['moe']:.0f} points."
     )
 
-    def table(rows, cols_note):
+    def table(title, rows):
         body = []
         for r in rows:
             cls = ' class="me"' if r["mine"] else ""
-            edge_tone = "var(--success)" if r["edge"] > 0 else "var(--error)"
             body.append(
                 f"<tr{cls}><td><b>{e(r['name'])}</b></td>"
-                f"<td>{e(r['pos'])}</td><td>{e(r['team'])}</td>"
-                f'<td class="num">{r["price"]:.1f}</td>'
                 f'<td class="num" data-v="{r["elite"]}">{r["elite"]:.0f}%</td>'
                 f'<td class="num" data-v="{r["overall"]}">{r["overall"]:.0f}%</td>'
-                f'<td class="num" data-v="{r["edge"]}" style="color:{edge_tone}">'
+                f'<td class="num" data-v="{r["edge"]}">'
                 f'<b>{r["edge"]:+.0f}</b></td></tr>'
             )
         return (
-            f'<p class="tnote">{cols_note}</p>'
-            '<div class="scroll"><table data-sortable><thead><tr>'
+            f'<p class="tnote">{title}</p>'
+            '<div class="scroll"><table class="tk" data-sortable><thead><tr>'
             '<th scope="col" class="sortable">Player</th>'
-            '<th scope="col">Pos</th><th scope="col">Club</th>'
-            '<th scope="col" class="num sortable">Price</th>'
-            '<th scope="col" class="num sortable">Elite</th>'
+            '<th scope="col" class="num sortable">Top 10k</th>'
             '<th scope="col" class="num sortable">Everyone</th>'
-            '<th scope="col" class="num sortable">Edge</th>'
+            '<th scope="col" class="num sortable">Gap</th>'
             f"</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
         )
 
-    parts = [table(res["most_owned"], "Most owned by proven managers.")]
+    captains = " \u00b7 ".join(
+        f"{e(r['name'])} <b>{r['captain_pct']:.0f}%</b>" for r in res["captains"])
+    chips = " \u00b7 ".join(
+        f"{e(CHIP_NAMES.get(k, k))} <b>{v}%</b>"
+        for k, v in sorted(res["chips"].items(), key=lambda kv: -kv[1]) if v)
+    parts = []
+    if captains:
+        parts.append(f'<p class="tnote">Captains: {captains}</p>')
+    if chips:
+        parts.append(f'<p class="tnote">Chips: {chips}</p>')
     if res["elite_edge"]:
-        parts.append(table(
-            res["elite_edge"],
-            "Owned far more by proven managers than by the crowd - and you do not own them.",
-        ))
+        parts.append(table("You are missing", res["elite_edge"]))
     if res["against"]:
-        parts.append(table(
-            res["against"],
-            "You own these; proven managers largely do not.",
-        ))
+        parts.append(table("Yours they avoid", res["against"]))
+    parts.append(table("Most owned", res["most_owned"]))
     return (
         '<section class="card">'
-        f'<div class="card-head"><h2>What proven managers own{components.info_btn()}</h2>'
-        f'<span class="sub" hidden>{e(res["label"])}, read from the global FPL league at '
-        f"gameweek {res['event']}.{caveat}</span></div>"
+        f'<div class="card-head"><h2>Top 10k{components.info_btn()}</h2>'
+        f'<span class="subvis">GW{res["event"]} \u00b7 {res["managers"]:,} managers</span>'
+        f'<span class="sub" hidden>{e(about)}</span></div>'
         f'<div class="card-body">{"".join(parts)}</div></section>'
     )
 

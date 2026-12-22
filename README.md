@@ -87,7 +87,7 @@ Four tabs:
   other transfer options as a swipe deck, captaincy, Buy/Sell/Keep/Avoid, a
   chip planner (Free Hit, Triple Captain, Bench Boost, Wildcard), the best and
   worst fixture runs, a fixture ticker, what the odds say, price-change watch
-  and elite-manager ownership.
+  and top-10k ownership.
 - **League**: your place and the gaps around it, standings with each rival's
   gameweek score, captain, chip and the underlying xGI of their starting XI,
   position over time, the league template, differentials and what rivals are
@@ -138,7 +138,7 @@ analysis.py         per-player reports, findings, the expected-points model
 odds.py             Pinnacle odds -> expected goals and clean-sheet chances
 pulse.py            Premier League Opta stats, joined on Opta id
 ffs.py              Fantasy Football Scout predicted line-ups
-elite.py            ownership among the top of the global league
+elite.py            ownership among a sample of the top 10k
 transfers.py        transfer and pair suggestions
 chips.py            chip planner
 captaincy.py        captaincy model
@@ -177,16 +177,13 @@ returns `altIds: {"opta": "p223094"}` and FPL carries the identical string in
 int for URLs, and the ranked endpoints only include Opta ids when asked with
 `altIds=true`.
 
-**Elite ownership**: FPL's global league (id 314) is public and ranked, so the
-top managers' squads can be read like a mini-league rival's. Ownership among
-that group separates "popular" from "popular with people who are winning".
-Early in a season, though, the current top of that table is mostly a
-survivorship sample: two or three lucky captaincy picks, not evidence of
-judgement. So the reference group is "proven" managers: of the current top
-250 (`--elite N` to change it, `0` to skip), only those who finished inside the
-top 100,000 last season count. That buys a season-plus of track record at the
-cost of a smaller sample, so every ownership figure carries its 95% margin of
-error, and a gap smaller than twice that margin is treated as no difference.
+**Top 10k ownership**: FPL's global league (id 314) is public and ranked, so
+managers in it can be read like a mini-league rival. Once a gameweek is
+finished, 1,000 of the current top 10,000 are sampled at random (`--elite N` to
+change it, `0` to skip) and saved; their squads are read after the next
+deadline, so nobody is picked for the points those squads have just scored.
+Counts live in `top10k.json` and are fetched once a gameweek. A gap smaller than
+twice the 95% margin of error is treated as no difference.
 
 **Price-change forecasts**: FPL's own `price_change_percent` and
 `price_change_projections`, which the site does not surface. Positive rises,

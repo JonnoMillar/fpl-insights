@@ -1,68 +1,122 @@
 #!/usr/bin/env python3
 """
-What the best managers in the world actually own.
+What the top 10,000 managers own.
 
-FPL runs a global league of every entry, id 314, called "Overall". Its
-standings are public and ranked, so the squads of the top managers can be read
-exactly the same way a mini-league rival's can. Ownership among that group is
-the single most useful number FPL does not publish: it separates "popular"
-from "popular with people who are winning".
+FPL's global league (id 314) is public and ranked, so a random sample of its
+top 10,000 can be read like a mini-league rival.
 
-Early in a season, though, the current-season top of that table is mostly a
-survivorship sample of lucky captaincy picks, not skill - two or three good
-gameweeks is not evidence of judgement. So the reference set here is
-"proven" managers: among the current top PROVEN_POOL_SIZE, only those whose
-most recently completed season finished inside the top PROVEN_LAST_SEASON_RANK
-count. That is a season-plus of track record behind the sample, at the cost
-of a smaller n, which is why every figure carries its margin of error.
+Picking today's leaders and reading the squads that put them there flatters
+whoever just scored. So the sample is saved once a gameweek is finished, and
+its squads are read after the next deadline. Squads do not change after a
+deadline, so both the sample and the counts live in top10k.json and are only
+fetched once a gameweek.
 """
 
+import json
 import math
+import random
+from pathlib import Path
 
 import analysis
 import fplapi
 
 OVERALL_LEAGUE = 314
 PAGE = 50
-PROVEN_POOL_SIZE = 250
-PROVEN_LAST_SEASON_RANK = 100_000
-MIN_PROVEN_MANAGERS = 50
+COHORT_RANK = 10_000
+SAMPLE_SIZE = 1_000
+MIN_SHARE = 0.8          # of the sample that must be readable to publish
+MAX_STREAK = 5           # failures in a row before giving up on the API
+STATE_PATH = Path(__file__).with_name("top10k.json")
 
 
-def top_entries(count, ttl=fplapi.DEFAULT_TTL):
-    """Entry ids of the top `count` managers worldwide, in rank order."""
-    ids, page = [], 1
-    while len(ids) < count:
-        data = fplapi.league_standings(OVERALL_LEAGUE, page=page, ttl=ttl)
-        rows = data["standings"]["results"]
-        if not rows:
-            break
-        ids.extend((r["rank"], r["entry"], r["entry_name"]) for r in rows)
-        if not data["standings"]["has_next"]:
-            break
-        page += 1
-    return ids[:count]
+def season_key(ctx):
+    """The year the season started, so last season's state is never reused."""
+    return (ctx.events[0].get("deadline_time") or "")[:4] if ctx.events else ""
 
 
-def proven_entries(pool_size=PROVEN_POOL_SIZE, rank_cutoff=PROVEN_LAST_SEASON_RANK,
-                   ttl=fplapi.DEFAULT_TTL, progress=True):
-    """Managers in the current top `pool_size` whose most recently completed
-    season finished inside the top `rank_cutoff` - proven, not just lucky
-    this fortnight."""
-    candidates = top_entries(pool_size, ttl=ttl)
-    out = []
-    for i, (rank, entry_id, name) in enumerate(candidates, 1):
+def sample_cohort(size, gw, ttl=0):
+    """`size` random entry ids from the current top COHORT_RANK."""
+    ranks = random.Random(gw).sample(range(COHORT_RANK), min(size, COHORT_RANK))
+    pages = {}
+    for r in ranks:
+        pages.setdefault(r // PAGE + 1, []).append(r % PAGE)
+    ids = []
+    for page, slots in sorted(pages.items()):
+        rows = fplapi.league_standings(OVERALL_LEAGUE, page=page, ttl=ttl)["standings"]["results"]
+        ids.extend(rows[i]["entry"] for i in slots if i < len(rows))
+    return ids
+
+
+def read_squads(ids, gw, ttl=fplapi.DEFAULT_TTL):
+    """Ownership, captaincy and chip counts across `ids`, or None when too
+    few squads could be read to stand for the sample."""
+    owned, captained, chips, ok, streak = {}, {}, {}, 0, 0
+    for i, entry_id in enumerate(ids, 1):
         try:
-            hist = fplapi.entry_history(entry_id, ttl=ttl)
+            data = fplapi.entry_picks(entry_id, gw, ttl=ttl)
         except fplapi.FplError:
+            streak += 1
+            if streak >= MAX_STREAK:
+                return None
             continue
-        past = hist.get("past") or []
-        last_season_rank = past[-1].get("rank") if past else None
-        if last_season_rank and last_season_rank <= rank_cutoff:
-            out.append((rank, entry_id, name))
-        if progress and i % 50 == 0:
-            print(f"[elite] checked {i}/{len(candidates)} candidates for a proven history")
-    return out
+        streak = 0
+        ok += 1
+        chip = data.get("active_chip")
+        if chip:
+            chips[chip] = chips.get(chip, 0) + 1
+        for p in data.get("picks", []):
+            key = str(p["element"])
+            owned[key] = owned.get(key, 0) + 1
+            if p["is_captain"]:
+                captained[key] = captained.get(key, 0) + 1
+        if i % 200 == 0:
+            print(f"[top10k] read {i}/{len(ids)} squads")
+    if not ok or ok < MIN_SHARE * len(ids):
+        return None
+    return {"n": ok, "owned": owned, "captained": captained, "chips": chips}
+
+
+def load(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(path, state):
+    path.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+
+
+def update(ctx, size=SAMPLE_SIZE, path=None, ttl=fplapi.DEFAULT_TTL):
+    """Bring the saved state up to date and return its latest counts (or None).
+
+    Order matters: the saved sample is read for the new gameweek before it is
+    replaced by one drawn from that gameweek's final ranks."""
+    path = path or STATE_PATH
+    state = load(path)
+    if state.get("season") != season_key(ctx):
+        state = {"season": season_key(ctx)}
+    gw = ctx.last_event_with_picks()
+
+    def count():
+        cohort = state.get("cohort")
+        if not cohort or (state.get("result") or {}).get("gw", 0) >= gw:
+            return
+        found = read_squads(cohort["ids"], gw, ttl=ttl)
+        if found:
+            state["result"] = {"gw": gw, "cohort_gw": cohort["gw"], **found}
+            _save(path, state)
+
+    count()
+    final = any(ev["id"] == gw and ev.get("finished") and ev.get("data_checked")
+                for ev in ctx.events)
+    if final and (state.get("cohort") or {}).get("gw", 0) < gw:
+        ids = sample_cohort(size, gw)
+        if len(ids) >= MIN_SHARE * size:
+            state["cohort"] = {"gw": gw, "ids": ids}
+            _save(path, state)
+            count()     # first run only: nothing to show until now
+    return state.get("result")
 
 
 def margin_of_error(n, confidence_z=1.96):
@@ -70,56 +124,22 @@ def margin_of_error(n, confidence_z=1.96):
     return 100 * confidence_z * math.sqrt(0.25 / n) if n else 100.0
 
 
-def ownership(ctx, entries, event=None, ttl=fplapi.DEFAULT_TTL, progress=True):
-    """How many of `entries` own each player, and how many captain him.
-
-    Returns (counts, captains, sampled_ok) where sampled_ok is the number of
-    squads actually read - managers whose picks fail are dropped, and the
-    denominator uses the successful count so a few failures do not silently
-    deflate every percentage."""
-    event = event or ctx.last_event_with_picks()
-    counts, captains, ok = {}, {}, 0
-    for i, (_rank, entry_id, _name) in enumerate(entries, 1):
-        try:
-            picks = fplapi.entry_picks(entry_id, event, ttl=ttl)
-        except fplapi.FplError:
-            continue
-        ok += 1
-        for p in picks.get("picks", []):
-            counts[p["element"]] = counts.get(p["element"], 0) + 1
-            if p["is_captain"]:
-                captains[p["element"]] = captains.get(p["element"], 0) + 1
-        if progress and i % 25 == 0:
-            print(f"[elite] read {i}/{len(entries)} squads")
-    return counts, captains, ok
-
-
-def compare(ctx, squad_ids, depth=PROVEN_POOL_SIZE, event=None,
-            ttl=fplapi.DEFAULT_TTL, limit=12):
-    """Proven-manager ownership next to overall ownership, and where you differ.
-
-    The gap between the two is the interesting part: a player owned by half
-    the proven managers and a twentieth of everyone else is a signal, and one
-    owned the other way round is a trap. Below MIN_PROVEN_MANAGERS qualifying
-    managers there isn't enough of a sample to say anything, so this returns
-    None rather than print noise."""
-    entries = proven_entries(pool_size=depth, ttl=ttl)
-    if len(entries) < MIN_PROVEN_MANAGERS:
-        return {"insufficient": True}
-    label = (f"top-{PROVEN_LAST_SEASON_RANK:,} finish last season, "
-             f"top-{depth} now")
-
-    counts, captains, ok = ownership(ctx, entries, event=event, ttl=ttl)
-    if not ok:
-        return {"insufficient": True}
-    moe = margin_of_error(ok)
+def compare(ctx, squad_ids, result, limit=12):
+    """Top-10k ownership next to overall ownership, and where you differ."""
+    if not result:
+        return None
+    n = result["n"]
+    moe = margin_of_error(n)
+    mine = set(squad_ids)
+    owned = {int(k): v for k, v in result["owned"].items()}
+    captained = {int(k): v for k, v in result["captained"].items()}
 
     rows = []
-    for pid, n in counts.items():
+    for pid in set(owned) | mine:
         el = ctx.players.get(pid)
         if not el:
             continue
-        elite_pct = round(100.0 * n / ok)
+        pct = round(100.0 * owned.get(pid, 0) / n)
         overall = round(analysis.f(el.get("selected_by_percent")))
         rows.append({
             "id": pid,
@@ -127,37 +147,32 @@ def compare(ctx, squad_ids, depth=PROVEN_POOL_SIZE, event=None,
             "team": ctx.team_name(el["team"]),
             "pos": ctx.pos(el),
             "price": el["now_cost"] / 10.0,
-            "elite": elite_pct,
+            "elite": pct,
             "overall": overall,
-            "edge": elite_pct - overall,
-            "captains": captains.get(pid, 0),
-            "captain_pct": 100.0 * captains.get(pid, 0) / ok,
-            "mine": pid in set(squad_ids),
-            "points": el["total_points"],
+            "edge": pct - overall,
+            "captain_pct": 100.0 * captained.get(pid, 0) / n,
+            "mine": pid in mine,
         })
-    rows.sort(key=lambda r: -r["elite"])
-    # A gap smaller than 2x the margin of error is indistinguishable from
-    # sampling noise at 95% confidence - not worth calling a signal.
+    rows.sort(key=lambda r: (-r["elite"], r["name"]))
+    # A gap inside twice the margin of error could be sampling noise.
     signal = lambda r: abs(r["edge"]) >= 2 * moe
     return {
-        "mode": "proven",
-        "label": label,
-        "managers": ok,
+        "managers": n,
         "moe": moe,
-        "event": event or ctx.last_event_with_picks(),
+        "event": result["gw"],
+        "cohort_event": result["cohort_gw"],
         "rows": rows,
         "most_owned": rows[:limit],
-        # Owned far more by the elite than by the crowd, and not by you.
         "elite_edge": sorted(
             (r for r in rows if not r["mine"] and r["edge"] > 0 and signal(r)),
             key=lambda r: -r["edge"],
         )[:limit],
-        # You own it, the elite largely do not.
         "against": sorted(
             (r for r in rows if r["mine"] and r["edge"] < 0 and signal(r)),
             key=lambda r: r["edge"],
         )[:limit],
         "captains": sorted(
-            (r for r in rows if r["captains"]), key=lambda r: -r["captains"]
-        )[:6],
+            (r for r in rows if r["captain_pct"] >= 1), key=lambda r: -r["captain_pct"]
+        )[:4],
+        "chips": {k: round(100.0 * v / n) for k, v in result["chips"].items()},
     }

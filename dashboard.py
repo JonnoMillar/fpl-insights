@@ -684,7 +684,7 @@ def projections_export(ctx, proj, gw, market, baselines, eps_by_id):
 
 
 def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
-          elite_depth=elite.PROVEN_POOL_SIZE):
+          elite_depth=elite.SAMPLE_SIZE):
     """Gather everything the page needs."""
     ctx = analysis.Ctx.load(ttl=ttl)
     gw = gw or ctx.last_event_with_picks()
@@ -829,9 +829,16 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
     elite_res = None
     if elite_depth:
         try:
-            elite_res = elite.compare(ctx, squad_ids, depth=elite_depth, ttl=ttl)
-        except fplapi.FplError as ex:
-            print(f"[elite] skipped: {ex}")
+            found = elite.update(ctx, size=elite_depth, ttl=ttl)
+            elite_res = elite.compare(ctx, squad_ids, found)
+            fplapi.note("top 10k", True,
+                        f"GW{found['gw']}, {found['n']} squads" if found else
+                        "waiting for a finished gameweek")
+        except (fplapi.FplError, KeyError, ValueError, OSError) as ex:
+            # Keep showing the last saved counts when a refresh fails.
+            saved = elite.load(elite.STATE_PATH).get("result")
+            elite_res = elite.compare(ctx, squad_ids, saved)
+            fplapi.note("top 10k", False, str(ex)[:120])
 
     # Optional: a missing source drops the season chapter, never the page.
     season_review = None
