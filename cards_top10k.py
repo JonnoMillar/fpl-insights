@@ -1,9 +1,10 @@
 """The top-10k section on the Squad tab: what a sample of the top 10,000 own,
-set against your squad. Read top to bottom it goes from the loudest finding
-(their favourites you lack) to the full table."""
+set against your squad. No boxes: each finding gets its own form. Their
+favourites you lack stand on a line, the rest sit on one ownership scale,
+and captaincy is a share bar, so it cannot be read as a missing player."""
 
 import components
-from cards_common import e, hook
+from cards_common import e, hook, icon
 
 CHIP_NAMES = {"3xc": "Triple captain", "bboost": "Bench boost",
               "freehit": "Free hit", "wildcard": "Wildcard"}
@@ -26,13 +27,8 @@ def picks(res):
 def _face(r, photos, size):
     src = photos.get(r["id"])
     if not src:
-        return f'<span class="face face-blank t10-{size}">{e(r["name"][:1])}</span>'
-    return f'<img class="face t10-{size}" src="{src}" {hook(r["id"], r["name"])}>'
-
-
-def _cut(r, photos):
-    src = photos.get(r["id"])
-    return f'<img class="cut" src="{src}" {hook(r["id"], r["name"])}>' if src else ""
+        return f'<span class="face face-blank {size}">{e(r["name"][:1])}</span>'
+    return f'<img class="face {size}" src="{src}" {hook(r["id"], r["name"])}>'
 
 
 def _name(r):
@@ -40,29 +36,109 @@ def _name(r):
             f'{e(r["name"])}</button>')
 
 
-def _versus(r):
-    """Top 10k as the bar, everyone as the notch on it; both printed too."""
-    return (f'<span class="t10-bar" aria-hidden="true"><i style="width:{r["elite"]}%"></i>'
-            f'<b style="left:{r["overall"]}%"></b></span>')
-
-
 def _star(r, photos, n):
+    """A player standing on the line, their top-10k share set huge behind them."""
+    src = photos.get(r["id"])
+    cut = f'<img class="cut" src="{src}" {hook(r["id"], r["name"])}>' if src else ""
     return (
-        f'<figure class="t10-star{" t10-lead" if n == 0 else ""}">{_cut(r, photos)}'
-        f'<figcaption><span class="t10-pct">{r["elite"]}<small>%</small></span>'
-        f'<span class="t10-name disp">{_name(r)}</span>'
-        f'<span class="t10-meta">{e(r["team"])} &middot; {r["price"]:.1f}m</span>'
-        f'{_versus(r)}<span class="t10-meta">Everyone {r["overall"]}%</span>'
-        "</figcaption></figure>"
+        f'<figure class="t10-star{" t10-lead" if n == 0 else ""}">'
+        f'<div class="t10-stand"><span class="t10-pct">{r["elite"]}<small>%</small></span>{cut}</div>'
+        f'<figcaption><span class="t10-name disp">{_name(r)}</span>'
+        f'<span>{e(r["team"])} &middot; {r["price"]:.1f}m</span>'
+        f'<span>Everyone <b>{r["overall"]}%</b></span></figcaption></figure>'
     )
 
 
-def _rows(rows, photos, bars=True):
-    return "".join(
-        f'<li>{_face(r, photos, "md")}<span class="t10-who">{_name(r)}'
-        f'<small>Everyone {r["overall"]}%</small>{_versus(r) if bars else ""}</span>'
-        f'<span class="t10-num">{r["elite"]}%</span></li>'
-        for r in rows)
+def _track(r, photos):
+    """One player on the 0-100 scale: a ring where everyone is, their face
+    where the top 10k are, and a line between (dashed when they own less)."""
+    lo, hi = sorted((r["elite"], r["overall"]))
+    less = " t10-less" if r["elite"] < r["overall"] else ""
+    return (
+        f'<li class="t10-row{less}"><span class="t10-who">{_name(r)}</span>'
+        f'<span class="t10-track" style="--top:{r["elite"]};--all:{r["overall"]}">'
+        f'<i class="t10-gap" style="left:{lo}%;width:{hi - lo}%"></i><i class="t10-ring"></i>'
+        f'<span class="t10-dot">{_face(r, photos, "t10-sm")}</span></span>'
+        f'<span class="t10-num"><b>{r["elite"]}%</b><small>v {r["overall"]}%</small></span></li>'
+    )
+
+
+def _scale(groups, photos):
+    body = "".join(
+        f'<h3 class="lab">{label}</h3><ul>{"".join(_track(r, photos) for r in rows)}</ul>'
+        for label, rows in groups if rows)
+    if not body:
+        return ""
+    return (
+        '<div class="t10-scale"><p class="t10-key"><span><i class="t10-key-top"></i>Top 10k</span>'
+        '<span><i class="t10-key-all"></i>Everyone</span></p>'
+        f'{body}<p class="t10-axis" aria-hidden="true"><span><i>0</i><i>25</i><i>50</i><i>75</i><i>100%</i></span></p></div>'
+    )
+
+
+def _captaincy(res, photos, rows):
+    if not rows:
+        return ""
+    top = rows[0]
+    others = res["captains"][1:3]
+    segments = f'<i style="flex:{top["captain_pct"]:.1f}"></i>' + "".join(
+        f'<i style="flex:{o["captain_pct"]:.1f}"></i>' for o in others)
+    rest = 100 - sum(o["captain_pct"] for o in [top, *others])
+    if rest >= 0.5:
+        segments += f'<i style="flex:{rest:.1f}"></i>'
+    also = " &middot; ".join(f"{e(o['name'])} {o['captain_pct']:.0f}%" for o in others)
+    return (
+        f'<div class="t10-captain"><h3 class="lab">{icon("captain")} Who they captained</h3>'
+        f'<p>{_face(top, photos, "t10-md")}<b class="tnum">{top["captain_pct"]:.0f}%</b>'
+        f'<span>{_name(top)}<small>{also}</small></span></p>'
+        f'<div class="t10-share" aria-hidden="true">{segments}</div></div>'
+    )
+
+
+def _chips(res):
+    rows = [(k, v) for k, v in sorted(res["chips"].items(), key=lambda kv: -kv[1]) if v][:3]
+    if not rows:
+        return ""
+    items = "".join(
+        f'<li><span class="t10-ringchart" style="--v:{v}"><b>{v}%</b></span>'
+        f'{e(CHIP_NAMES.get(k, k))}</li>' for k, v in rows)
+    return f'<div class="t10-chips"><h3 class="lab">Chips they played</h3><ul>{items}</ul></div>'
+
+
+def section(res, photos):
+    """Nothing at all without data."""
+    if not res:
+        return ""
+    p = picks(res)
+    big = sum(1 for r in res["elite_edge"] if r["elite"] >= 50)
+    if big:
+        title = f"{big} top-10k favourite{'s' if big > 1 else ''} you don&rsquo;t own"
+    else:
+        title = "What the top 10k own"
+    about = (
+        f"A random sample of the top 10,000 as ranked after gameweek "
+        f"{res['cohort_event']}, with their squads for gameweek {res['event']}. "
+        f"Each share is within about {res['moe']:.0f} points."
+    )
+    stars = "".join(_star(r, photos, n) for n, r in enumerate(p["stars"]))
+    shared = "".join(
+        f'<li>{_face(r, photos, "t10-lg")}<b>{r["elite"]}%</b>{_name(r)}</li>' for r in p["shared"])
+    if shared:
+        shared = f'<div class="t10-shared"><h3 class="lab">Favourites you already own</h3><ul>{shared}</ul></div>'
+
+    return (
+        '<section class="t10" id="top10k" tabindex="-1">'
+        f'<div class="card-head t10-head"><h2 class="disp">{title}{components.info_btn()}</h2>'
+        f'<span class="subvis">GW{res["event"]} &middot; {res["managers"]:,} managers</span>'
+        f'<span class="sub" hidden>{e(about)}</span></div>'
+        + (f'<div class="t10-stars">{stars}</div>' if stars else "")
+        + '<div class="t10-split">'
+        + _scale((("Also missing", p["also"]), ("Yours they avoid", p["only"])), photos)
+        + f'<div class="t10-side">{_captaincy(res, photos, p["captain"])}{_chips(res)}</div></div>'
+        + shared
+        + '<details class="collapsible t10-all"><summary class="card-head"><h2>All ownership</h2></summary>'
+        f'<div>{_table(res["rows"][:30])}</div></details></section>'
+    )
 
 
 def _table(rows):
@@ -82,63 +158,3 @@ def _table(rows):
         f"</tr></thead><tbody>{body}</tbody></table></div>"
     )
 
-
-def section(res, photos):
-    """Nothing at all without data."""
-    if not res:
-        return ""
-    p = picks(res)
-    big = sum(1 for r in res["elite_edge"] if r["elite"] >= 50)
-    if big:
-        title = f"{big} top-10k favourite{'s' if big > 1 else ''} you don&rsquo;t own"
-    else:
-        title = "What the top 10k own"
-    about = (
-        f"A random sample of the top 10,000 as ranked after gameweek "
-        f"{res['cohort_event']}, with their squads for gameweek {res['event']}. "
-        f"Each share is within about {res['moe']:.0f} points."
-    )
-
-    stars = "".join(_star(r, photos, n) for n, r in enumerate(p["stars"]))
-
-    captain = ""
-    for r in p["captain"]:
-        others = " &middot; ".join(
-            f"{e(o['name'])} {o['captain_pct']:.0f}%" for o in res["captains"][1:3])
-        chips = "".join(
-            f'<li><b>{v}%</b><span>{e(CHIP_NAMES.get(k, k))}</span></li>'
-            for k, v in sorted(res["chips"].items(), key=lambda kv: -kv[1])[:2] if v)
-        captain = (
-            f'<div class="t10-box t10-cap">{_cut(r, photos)}<h3 class="lab">Their captain</h3>'
-            f'<span class="t10-pct">{r["captain_pct"]:.0f}<small>%</small></span>'
-            f'<span class="t10-name disp">{_name(r)}</span>'
-            f'<span class="t10-meta">{others}</span>'
-            + (f'<h3 class="lab">Chips played</h3><ul class="t10-chips">{chips}</ul>' if chips else "")
-            + "</div>")
-
-    def box(label, rows, cls="", bars=True):
-        if not rows:
-            return ""
-        return (f'<div class="t10-box {cls}"><h3 class="lab">{label}</h3>'
-                f'<ul class="t10-list">{_rows(rows, photos, bars)}</ul></div>')
-
-    shared = "".join(
-        f'<li>{_face(r, photos, "lg")}<b>{r["elite"]}%</b>{_name(r)}</li>' for r in p["shared"])
-    if shared:
-        shared = (f'<div class="t10-box t10-shared"><h3 class="lab">Favourites you already own</h3>'
-                  f'<ul>{shared}</ul></div>')
-
-    return (
-        '<section class="t10" id="top10k" tabindex="-1">'
-        f'<div class="card-head t10-head"><h2 class="disp">{title}{components.info_btn()}</h2>'
-        f'<span class="subvis">GW{res["event"]} &middot; {res["managers"]:,} managers</span>'
-        f'<span class="sub" hidden>{e(about)}</span></div>'
-        + (f'<div class="t10-stars">{stars}</div>' if stars else "")
-        + '<div class="t10-grid">'
-        + captain
-        + box("Also missing", p["also"])
-        + box("Yours they avoid", p["only"], "t10-only")
-        + "</div>" + shared
-        + '<details class="card collapsible t10-all"><summary class="card-head"><h2>All ownership</h2></summary>'
-        f'<div class="card-body">{_table(res["rows"][:30])}</div></details></section>'
-    )
