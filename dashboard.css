@@ -2437,24 +2437,24 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 
 /* Top 10k: no boxes. Players stand on a line, ownership sits on one scale,
    captaincy is a share bar. */
-.t10{margin:36px 0 8px; scroll-margin-top:72px}
+.t10{margin:28px 0 24px; scroll-margin-top:72px}
 .t10-head{padding:0; display:block}
 .t10-head h2{display:block}
-.t10-head h2{font-size:clamp(28px,3.8vw,46px); color:var(--purple); max-width:none; text-wrap:balance}
+.t10-head h2{font-size:clamp(24px,2.6vw,32px); color:var(--purple); max-width:none; text-wrap:balance}
 .t10 ul{list-style:none; margin:0; padding:0}
-.t10-stars{display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:0 28px; margin-top:6px}
+.t10-stars{display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:0 28px; margin-top:12px; padding:8px 24px 18px; background:var(--white); border-radius:var(--radius-l)}
 .t10-star{margin:0; min-width:0}
-.t10-stand{position:relative; height:300px; border-bottom:4px solid var(--purple)}
-.t10-pct{position:absolute; left:-4px; top:30px; font-weight:900; font-size:clamp(84px,10vw,150px); line-height:.82; letter-spacing:-.05em; color:var(--purple)}
+.t10-stand{position:relative; height:200px; border-bottom:4px solid var(--purple)}
+.t10-pct{position:absolute; left:-4px; top:30px; font-weight:900; font-size:clamp(64px,6.5vw,96px); line-height:.82; letter-spacing:-.05em; color:var(--purple)}
 .t10-pct small{font-size:.3em; letter-spacing:0}
-.t10-lead .t10-pct{font-size:clamp(104px,15vw,220px)}
+.t10-lead .t10-pct{font-size:clamp(76px,9vw,132px)}
 .t10-stand .cut{right:0; height:80%; max-width:74%; -webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent); mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
 .t10-lead .cut{height:100%}
 .t10-star figcaption{display:flex; flex-direction:column; padding-top:10px; font-size:14px; font-weight:700}
-.t10-name{font-size:24px; overflow-wrap:anywhere}
-.t10-lead .t10-name{font-size:34px}
+.t10-name{font-size:19px; overflow-wrap:anywhere}
+.t10-lead .t10-name{font-size:24px}
 .t10-name .player-link{font-weight:900; text-transform:uppercase; text-align:left}
-.t10-split{display:grid; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr); gap:28px 56px; margin-top:44px}
+.t10-split{display:grid; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr); gap:28px 32px; margin-top:28px}
 .t10 h3{display:flex; align-items:center; gap:6px; margin:0 0 6px}
 .t10-key{display:flex; gap:18px; margin:0 0 14px; font-size:13px; font-weight:800}
 .t10-key span{display:flex; align-items:center; gap:6px}
@@ -2478,7 +2478,7 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .t10-axis{margin:2px 0 0}
 .t10-axis span{grid-column:2; display:flex; justify-content:space-between; margin:0 6px; font-size:11px; font-weight:800; color:var(--muted)}
 .t10-axis i{font-style:normal}
-.t10-side{display:flex; flex-direction:column; gap:40px; padding-left:32px; border-left:1px solid var(--outline)}
+.t10-side{display:flex; flex-direction:column; gap:32px; padding:22px; background:var(--mint-soft); border-radius:var(--radius-l); align-self:start}
 .t10-captain p{display:flex; align-items:center; gap:12px; margin:8px 0 12px}
 .t10-captain p > b{font-size:54px; font-weight:900; line-height:1; color:var(--purple)}
 .t10-captain p > span{display:flex; flex-direction:column; align-items:flex-start; min-width:0; font-size:17px}
@@ -2492,9 +2492,9 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .t10-chips ul{display:flex; gap:22px; margin-top:10px}
 .t10-chips li{display:flex; flex-direction:column; align-items:center; gap:8px; font-size:12px; font-weight:800; text-align:center}
 .t10-ringchart{display:grid; place-items:center; width:78px; height:78px; border-radius:50%;
-  background:radial-gradient(closest-side,var(--paper) 74%,transparent 75%),conic-gradient(var(--purple) calc(var(--v) * 1%),var(--outline) 0)}
+  background:radial-gradient(closest-side,var(--mint-soft) 74%,transparent 75%),conic-gradient(var(--purple) calc(var(--v) * 1%),var(--outline) 0)}
 .t10-ringchart b{font-size:19px; font-weight:900}
-.t10-shared{margin-top:44px; padding-top:20px; border-top:1px solid var(--outline)}
+.t10-shared{margin-top:28px; padding:18px 24px; background:var(--line); border-radius:var(--radius-l)}
 .t10-shared ul{display:flex; gap:22px; overflow-x:auto; padding:6px 0 4px}
 .t10-shared li{display:flex; flex-direction:column; align-items:center; gap:3px; flex:none; font-size:13px; font-weight:700}
 .t10-shared li > b{font-size:18px; font-weight:900}
@@ -2506,17 +2506,17 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .t10-all small{font-weight:700}
 @media(max-width:860px){
   .t10-split{grid-template-columns:minmax(0,1fr)}
-  .t10-side{padding-left:0; border-left:0}
 }
 @media(max-width:700px){
   .t10-stars{grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px 16px}
   .t10-lead{grid-column:1 / -1}
-  .t10-stand{height:220px}
-  .t10-lead .t10-stand{height:270px}
-  .t10-lead .t10-pct{font-size:128px}
-  .t10-pct{font-size:76px; top:8px}
+  .t10-stars{padding:4px 14px 14px}
+  .t10-stand{height:150px}
+  .t10-lead .t10-stand{height:180px}
+  .t10-lead .t10-pct{font-size:84px}
+  .t10-pct{font-size:56px; top:8px}
   .t10-star:not(.t10-lead) .cut{height:66%; max-width:92%}
-  .t10-name{font-size:19px}
+  .t10-name{font-size:16px}
   .t10-row,.t10-axis{grid-template-columns:82px minmax(0,1fr) 52px; gap:8px}
   .t10-who{font-size:13px}
   .t10-num{flex-direction:column; align-items:flex-end; gap:0}

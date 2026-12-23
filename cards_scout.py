@@ -92,7 +92,7 @@ def _scout_position_switch(scout_pools):
             f"{btns}</div>")
 
 
-def _scout_lab(pos, data, owned_ids):
+def _scout_lab(pos, data, owned_ids, feature=""):
     """Leaders, then the pool explorer, for one position. Fixture runs
     live on the Planning tab's band."""
     cfg = scout.POSITIONS[pos]
@@ -105,6 +105,7 @@ def _scout_lab(pos, data, owned_ids):
             sub=(f"Over {scout.RATE_MIN_MINUTES} minutes and "
                  f"{scout.LEADER_MIN_STARTS} starts. Yours are marked."),
         )
+        + (f'<div class="scout-feature">{feature}</div>' if feature else "")
         + f'<div class="scoutlab" data-pos="{e(pos)}">'
         f'<script type="application/json" class="scout-data" '
         f'data-pos="{e(pos)}">{script_json(data)}</script>'
@@ -145,7 +146,7 @@ def _scout_lab(pos, data, owned_ids):
     )
 
 
-def scout_section(scout_pools, fixture_runs=None, owned_ids=frozenset()):
+def scout_section(scout_pools, fixture_runs=None, owned_ids=frozenset(), feature=""):
     """One lab per position in `scout_pools` ({pos: scout.pool(...) dict}),
     one visible at a time behind a position switch.
 
@@ -158,7 +159,7 @@ def scout_section(scout_pools, fixture_runs=None, owned_ids=frozenset()):
         f'<div class="scoutview" data-pos="{e(pos)}" id="scoutview-{e(pos)}" '
         f'role="tabpanel" aria-labelledby="scoutpos-tab-{e(pos)}"'
         f'{"" if i == 0 else " hidden"}>'
-        + _scout_lab(pos, data, owned_ids)
+        + _scout_lab(pos, data, owned_ids, feature if i == 0 else "")
         + "</div>"
         for i, (pos, data) in enumerate(scout_pools.items())
     )

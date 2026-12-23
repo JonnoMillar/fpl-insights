@@ -784,6 +784,9 @@
       v.hidden = v.dataset.pos !== pos;
       if (!v.hidden) { shown = v; }
     });
+    // The all-positions block below the leaders follows the visible view.
+    var feature = panel.querySelector('.scout-feature');
+    if (feature && shown) { shown.insertBefore(feature, shown.querySelector('.scoutlab')); }
     initView(shown);
     document.dispatchEvent(new Event('rail:rebuild'));
     // Keep the switch in sight under the sticky bar. Measured against the

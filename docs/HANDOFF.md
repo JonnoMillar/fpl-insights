@@ -2,6 +2,10 @@
 
 Last updated: 25 November 2026 (Squad opening stage published to origin/main and live). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
 
+## Top 10k moved back to Scout, 23 December 2026 (`feature/top10k`, not pushed)
+
+Jonno: below the Scout leaders, smaller player sections, subtle background variation. Done: `scout_section(feature=...)` places it after the leaders and `scout.js` moves it with the position switch; the Squad stage keeps its "Top 10k" link. Tints: white stars band, mint captain/chips panel, grey shared row. Verified on GW16 data: tests, Playwright 1440/375/320.
+
 ## Top 10k redesign, published 23 December 2026
 
 `cards_top10k.py`, Squad tab after the opening stage, linked from it. Jonno rejected a table card, then a grid of solid-colour cards ("very basic"; Haaland read as a missing player). Now no boxes: three cut-outs on a rule with huge shares, a face-marked ownership scale (also missing, yours they avoid), a captaincy share bar, chip rings, a row of shared faces, full table collapsed. Each finding has its own form; keep it that way. Verified on GW16 data: tests, full build, Playwright 1440/375/320. Unverified: the first GW17 CI run.

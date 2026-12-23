@@ -494,7 +494,6 @@ def render(d, standalone=True):
   <div class="panel" id="p-squad" role="tabpanel">
     <div class="squad-overview">
     {hero_html}
-    {d['elite']}
     <section class="card squad-pitch">
       <div class="team-sheet-head"><div class="card-head"><h2>Starting XI{components.info_btn()}</h2>
         <span class="sub" hidden>Pitch xP uses match histories; the transfer plan uses its season-based scorer.</span>
@@ -568,7 +567,7 @@ def render(d, standalone=True):
   </div>
 
   <div class="panel" id="p-scout" role="tabpanel" hidden>
-    {d['scout']}
+    {d['scout'] or d['elite']}
   </div>
 
 
@@ -1244,7 +1243,8 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
         "elite": cards_top10k.section(elite_res, top10k_photos),
         "chips": chips_table(histories) if histories else "",
         "season": season_section(season_review),
-        "scout": scout_section(scout_pools, scout_fixtures, set(squad_ids)),
+        "scout": scout_section(scout_pools, scout_fixtures, set(squad_ids),
+                               feature=cards_top10k.section(elite_res, top10k_photos)),
         "next_gw": next_gw,
         "projections": projections_export(ctx, proj if advice_supported else {},
                                           next_gw if advice_supported else None,
