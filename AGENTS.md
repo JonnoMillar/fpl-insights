@@ -1,6 +1,6 @@
 # FPL Insights
 
-Start here: read docs/HANDOFF.md. At each stage gate: update HANDOFF.md, commit, check in, suggest /clear.
+Start here: read docs/HANDOFF.md. Before designing or changing anything visible, read docs/design.md, starting with its checklist. At each stage gate: update HANDOFF.md, commit, check in, suggest /clear.
 
 ## Project and working rules
 

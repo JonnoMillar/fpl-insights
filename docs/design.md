@@ -8,6 +8,29 @@ are canvas `/_blob/` ids and do not render locally: read them for structure, siz
 CSS. `docs/brand-handoff/` README files still mention Archivo, #01FC7A and the rejected
 vector suite; this document supersedes them.
 
+## Designing a new or changed section: check this first
+
+Learned on the Top 10k section, December 2026. Two versions were rejected before the
+third was accepted: a card of tables ("horrible"), then a grid of solid-colour cards
+("very basic"). The accepted one is `cards_top10k.py`; open it on the Scout tab.
+
+1. **Pick a form per finding, not a card per finding.** Cut-outs on a rule for the
+   headline players, a face-marked scale for comparisons, a share bar for captaincy,
+   rings for chips, a row of faces for what you own. No grid of boxes, no solid
+   colour blocks, no tables as the main view.
+2. **Lead with one thing.** The biggest figure and the biggest faces are the finding
+   that matters most. Full data goes last, collapsed.
+3. **Players are pictures.** Use faces wherever a player is named.
+4. **Different meanings look different.** Two treatments must not be confusable:
+   a captain shown like a missing player was read as one.
+5. **Break sections up with soft background bands** (white, pale mint, light grey).
+   Subtle, but there.
+6. **Size for the page.** Hero players should not fill the screen; the next block
+   should be in reach.
+7. **Place it where its job is.** Finding players is Scout. Say if it feels hidden
+   and add a link, rather than moving it to the Squad tab.
+8. Before showing it: screenshot at 1440 and 375 and criticise it against this list.
+
 ## Colour
 
 | Token | Value | Use |

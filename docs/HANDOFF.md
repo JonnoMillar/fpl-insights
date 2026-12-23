@@ -2,7 +2,7 @@
 
 Last updated: 25 November 2026 (Squad opening stage published to origin/main and live). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
 
-## Top 10k moved back to Scout, 23 December 2026 (`feature/top10k`, not pushed)
+## Top 10k moved back to Scout, published 23 December 2026
 
 Jonno: below the Scout leaders, smaller player sections, subtle background variation. Done: `scout_section(feature=...)` places it after the leaders and `scout.js` moves it with the position switch; the Squad stage keeps its "Top 10k" link. Tints: white stars band, mint captain/chips panel, grey shared row. Verified on GW16 data: tests, Playwright 1440/375/320.
 
