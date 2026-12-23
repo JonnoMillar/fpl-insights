@@ -29,6 +29,7 @@ import captaincy
 import chips
 import fplapi
 import pulse
+import cards_top10k
 import elite
 import ffs
 import components
@@ -45,7 +46,7 @@ import widget_feed
 from analysis import f
 from cards_common import LOGO_SVG, e, hook, icon
 from cards_squad import team_news, pick_team_pitch, pitch, squad_table
-from cards_planning import (captaincy_card, chip_planner_card, elite_card,
+from cards_planning import (captaincy_card, chip_planner_card,
     price_watch_card)
 from cards_season import season_section
 from cards_league import (chips_table, differential_card,
@@ -429,6 +430,7 @@ def render(d, standalone=True):
     ]
     board_html = "".join(f'<div><dt class="lab">{lab}</dt>{body}</div>' for lab, body in board)
 
+    top10k_link = '<a data-dashboard-jump href="#top10k">Top 10k</a>' if d.get("elite") else ""
     hero_html = f'''<section class="hero" aria-labelledby="decision-title">
       <div class="hero-bg" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="hero-copy">
@@ -436,7 +438,7 @@ def render(d, standalone=True):
         <h2 class="hero-title disp">{headline}</h2>
         <div class="hero-act">{gain_html}
           <div class="hero-links"><a data-dashboard-jump href="#transfer-plan">The full plan</a>
-            <a data-dashboard-jump href="#chip-planner">Chips</a></div></div>
+            <a data-dashboard-jump href="#chip-planner">Chips</a>{top10k_link}</div></div>
         {table}{cap_block}{caveat_html}
       </div>
       {cast_html}
@@ -492,6 +494,7 @@ def render(d, standalone=True):
   <div class="panel" id="p-squad" role="tabpanel">
     <div class="squad-overview">
     {hero_html}
+    {d['elite']}
     <section class="card squad-pitch">
       <div class="team-sheet-head"><div class="card-head"><h2>Starting XI{components.info_btn()}</h2>
         <span class="sub" hidden>Pitch xP uses match histories; the transfer plan uses its season-based scorer.</span>
@@ -566,7 +569,6 @@ def render(d, standalone=True):
 
   <div class="panel" id="p-scout" role="tabpanel" hidden>
     {d['scout']}
-    {d['elite']}
   </div>
 
 
@@ -935,6 +937,12 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
 
     own = analysis.league_ownership(by_name) if by_name else {}
     tpl = template_xi(own, by_name, ctx) if own else None
+    top10k_photos = {}
+    for block, picked in (cards_top10k.picks(elite_res) if elite_res else {}).items():
+        for r in picked:
+            if r["id"] not in top10k_photos:
+                top10k_photos[r["id"]] = fplapi.photo_data_uri(
+                    ctx.players[r["id"]], big=block in ("stars", "captain"))
     league_photos = dict(photos)
     if own and my_name:
         for pid, _owners in your_differentials(own, ctx, my_name):
@@ -1233,7 +1241,7 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
         "rivals": rivals_card(rivals_rows, rivals_window_rows,
                               max(0, len(by_name) - 1), league_photos,
                               weeks=RIVALS_WINDOW_WEEKS),
-        "elite": elite_card(elite_res, ctx),
+        "elite": cards_top10k.section(elite_res, top10k_photos),
         "chips": chips_table(histories) if histories else "",
         "season": season_section(season_review),
         "scout": scout_section(scout_pools, scout_fixtures, set(squad_ids)),

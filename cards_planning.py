@@ -1,5 +1,5 @@
 """Cards for the Planning tab (chips, prices), plus the captain comparison
-shown on Squad and the top-10k ownership shown on Scout."""
+shown on Squad and the chip planner."""
 
 
 import components
@@ -62,66 +62,6 @@ def price_watch_card(pw):
         f'<div><h3 class="pw-h">Rising</h3><ul class="pw-list pw-scroll">{risers}</ul></div>'
         f'<div><h3 class="pw-h">Falling</h3><ul class="pw-list pw-scroll">{fallers}</ul></div>'
         "</div></div></section>"
-    )
-
-
-CHIP_NAMES = {"3xc": "Triple captain", "bboost": "Bench boost",
-              "freehit": "Free hit", "wildcard": "Wildcard"}
-
-
-def elite_card(res, ctx):
-    """What a sample of the top 10k own, against everyone and against you.
-    Shown on the Scout tab, and not at all without data."""
-    if not res:
-        return ""
-    about = (
-        f"A random sample of the top 10,000 as ranked after gameweek "
-        f"{res['cohort_event']}, with their squads for gameweek {res['event']}. "
-        f"Each share is within about {res['moe']:.0f} points."
-    )
-
-    def table(title, rows):
-        body = []
-        for r in rows:
-            cls = ' class="me"' if r["mine"] else ""
-            body.append(
-                f"<tr{cls}><td><b>{e(r['name'])}</b></td>"
-                f'<td class="num" data-v="{r["elite"]}">{r["elite"]:.0f}%</td>'
-                f'<td class="num" data-v="{r["overall"]}">{r["overall"]:.0f}%</td>'
-                f'<td class="num" data-v="{r["edge"]}">'
-                f'<b>{r["edge"]:+.0f}</b></td></tr>'
-            )
-        return (
-            f'<p class="tnote">{title}</p>'
-            '<div class="scroll"><table class="tk" data-sortable><thead><tr>'
-            '<th scope="col" class="sortable">Player</th>'
-            '<th scope="col" class="num sortable">Top 10k</th>'
-            '<th scope="col" class="num sortable">Everyone</th>'
-            '<th scope="col" class="num sortable">Gap</th>'
-            f"</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
-        )
-
-    captains = " \u00b7 ".join(
-        f"{e(r['name'])} <b>{r['captain_pct']:.0f}%</b>" for r in res["captains"])
-    chips = " \u00b7 ".join(
-        f"{e(CHIP_NAMES.get(k, k))} <b>{v}%</b>"
-        for k, v in sorted(res["chips"].items(), key=lambda kv: -kv[1]) if v)
-    parts = []
-    if captains:
-        parts.append(f'<p class="tnote">Captains: {captains}</p>')
-    if chips:
-        parts.append(f'<p class="tnote">Chips: {chips}</p>')
-    if res["elite_edge"]:
-        parts.append(table("You are missing", res["elite_edge"]))
-    if res["against"]:
-        parts.append(table("Yours they avoid", res["against"]))
-    parts.append(table("Most owned", res["most_owned"]))
-    return (
-        '<section class="card">'
-        f'<div class="card-head"><h2>Top 10k{components.info_btn()}</h2>'
-        f'<span class="subvis">GW{res["event"]} \u00b7 {res["managers"]:,} managers</span>'
-        f'<span class="sub" hidden>{e(about)}</span></div>'
-        f'<div class="card-body">{"".join(parts)}</div></section>'
     )
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import analysis
-import cards_planning
+import cards_top10k
 import elite
 import fplapi
 
@@ -68,10 +68,11 @@ class TopTenKTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in res["against"]], [])  # 10% gap is noise at n=20
         self.assertIn(4, [r["id"] for r in res["rows"]])  # mine, owned by none
         self.assertEqual(res["chips"], {"3xc": 100})
-        html = cards_planning.elite_card(res, ctx(5, True))
-        self.assertIn("Triple captain <b>100%</b>", html)
-        self.assertIn("GW5 · 20 managers", html)
-        self.assertEqual(cards_planning.elite_card(None, ctx(5, True)), "")
+        html = cards_top10k.section(res, {1: "data:x", 2: "data:y"})
+        self.assertIn("2 top-10k favourites you don&rsquo;t own", html)
+        self.assertIn('data-player="1"', html)
+        self.assertIn("GW5 &middot; 20 managers", html)
+        self.assertEqual(cards_top10k.section(None, {}), "")
 
 
 if __name__ == "__main__":

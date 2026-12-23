@@ -2,6 +2,10 @@
 
 Last updated: 25 November 2026 (Squad opening stage published to origin/main and live). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
 
+## Top 10k redesign, 23 December 2026 (`feature/top10k`, not pushed, awaiting Jonno's review)
+
+Jonno found the table card horrible and too hidden. Now `cards_top10k.py`, on the Squad tab straight after the opening stage, with a "Top 10k" link in the stage: three star cut-outs they lack (lead in green), captain and chips, also-missing and yours-they-avoid lists, shared faces, full table collapsed. Verified on GW16 data: 150 tests, Playwright at 1440/375/320 with no page overflow or page errors.
+
 ## Top 10k card, published 22 December 2026 (`ee6624d`, CI rebuild `268e354`, live)
 
 Replaces the proven-manager card, which was hidden (44 of the top 250 qualified, it needed 50). Scout tab.
