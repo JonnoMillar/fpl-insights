@@ -2109,6 +2109,17 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .bench-cap b{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .bench-cap span{font-weight:900}
 .bench-cap img{width:24px; height:24px; object-fit:contain}
+#transfer-plan:focus{outline:none}
+.plan-keep,.plan-kept{display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+.plan-kept{margin:0 0 18px; font-size:15px; font-weight:800; color:var(--purple)}
+.plan-kept > span{display:inline-flex; align-items:center; gap:10px}
+.plan-kept[hidden]{display:none}
+.keep-btn{appearance:none; border:2px solid var(--purple); background:transparent; color:var(--purple); font:inherit;
+  font-size:14px; font-weight:800; min-height:44px; padding:0 16px; border-radius:12px; cursor:pointer}
+.keep-btn:hover{background:var(--purple); color:var(--white)}
+.keep-btn:focus-visible{outline:3px solid var(--purple); outline-offset:3px}
+.stage-chip .keep-btn{border-color:var(--night); color:var(--night)}
+.stage-chip .keep-btn:hover{background:var(--night); color:var(--white)}
 .stage-squad{margin-top:4px}
 .stage-squad > summary{cursor:pointer; display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:0 14px;
   border-radius:12px; background:var(--mist); font-size:14px; font-weight:800; color:var(--purple); list-style:none}

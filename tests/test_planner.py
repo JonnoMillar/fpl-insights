@@ -221,6 +221,41 @@ class HitTests(unittest.TestCase):
         self.assertFalse(p.hit_ok([(9, 100)], 0))
 
 
+class KeepTests(unittest.TestCase):
+    def squad_with_two_upgrades(self):
+        rows, values = squad()
+        for pid, pos, v in ((100, "MID", 7.0), (101, "FWD", 7.5)):
+            rows[pid] = {"pos": pos, "club": f"C{pid}", "price": rows[8 if pos == "MID" else 13]["price"]}
+            values[pid] = flat(v)
+        return rows, values
+
+    def test_every_choice_to_keep_a_sold_player_has_its_plan(self):
+        rows, values = self.squad_with_two_upgrades()
+        p, best, plan = run(rows, values, ft=2)
+        keeps = planner.keep_plans(p, best, lambda q, state: {
+            o for w in state["weeks"] for o, _ in w["moves"]})
+        sold = {o for _gw, o, _i in moves(plan)}
+        self.assertTrue(sold)
+        self.assertEqual({k[0] for k in keeps if len(k) == 1}, sold)
+        for kept, sells in keeps.items():
+            self.assertFalse(sells & set(kept))
+            # And what that plan sells instead can be kept in turn.
+            if len(keeps) < planner.KEEP_PLANS:
+                for o in sells:
+                    self.assertIn(tuple(sorted({*kept, o})), keeps)
+
+    def test_keeping_a_player_leaves_the_plan_itself_alone(self):
+        rows, values = self.squad_with_two_upgrades()
+        p, best, _plan = run(rows, values, ft=2)
+        planner.keep_plans(p, best, lambda q, state: None)
+        self.assertEqual(p.run()["weeks"], best["weeks"])
+
+    def test_the_number_of_plans_is_bounded(self):
+        rows, values = self.squad_with_two_upgrades()
+        p, best, _plan = run(rows, values, ft=2)
+        self.assertEqual(len(planner.keep_plans(p, best, lambda q, state: 1, limit=2)), 2)
+
+
 class FakeCtx:
     def __init__(self, players, fdr):
         self.players, self.fdr = players, fdr

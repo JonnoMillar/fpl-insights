@@ -233,7 +233,7 @@ def _bench_slot(pid, w, ctx, photos, badges, big=False):
             f'<span class="tnum">{pts:.1f}</span>{crest_html}</div></li>')
 
 
-def _stage_html(w, n, end_gw, first_gw, ctx, photos, badges, shirts, show_bank):
+def _stage_html(w, n, end_gw, first_gw, ctx, photos, badges, shirts, show_bank, keepable=()):
     moves = w["moves"]
     chip = CHIP_LABEL.get(w["chip"]) if w["chip"] else ""
     if moves:
@@ -277,6 +277,11 @@ def _stage_html(w, n, end_gw, first_gw, ctx, photos, badges, shirts, show_bank):
     squad = (f'<details class="stage-squad"><summary>Squad for GW{w["gw"]} &middot; '
              f'{d}-{m_}-{f_}</summary>'
              f'{_pitch_html(w, ctx, shirts, badges)}</details>')
+    keep = "".join(
+        f'<button class="keep-btn" type="button" data-keep="{m["out"]}" '
+        f'data-name="{e(m["out_name"])}">Keep {e(m["out_name"])}</button>'
+        for m in moves if m["out"] in keepable)
+    keep = f'<div class="plan-keep">{keep}</div>' if keep else ""
     hidden = "" if n == 0 else " hidden"
     green = " stage-chip" if w["chip"] else ""
     label = f"GW{w['gw']}" if w["gw"] == w.get("to_gw", w["gw"]) else f"GW{w['gw']}–{w['to_gw']}"
@@ -285,11 +290,25 @@ def _stage_html(w, n, end_gw, first_gw, ctx, photos, badges, shirts, show_bank):
         f'tabindex="-1" data-plan-gw="{w["gw"]}"{hidden}>'
         f'<div class="stage-head"><h3 class="disp">{label} &middot; {e(title)}</h3>{gain}</div>'
         f'<p class="stage-facts">{" &middot; ".join(e(x) for x in facts)}</p>'
-        f'{body}{squad}</div>'
+        f'{body}{keep}{squad}</div>'
     )
 
 
-def plan_card(plan, ctx, shirts, badges, photos=None):
+def plan_kits(plans, ctx, shirts, badges):
+    """One stylesheet for every shirt the plans draw."""
+    kits = {}
+    for plan in plans:
+        for w in plan["weeks"]:
+            for pid in w["xi"] + w["bench"]:
+                cls, uri = _kit_key(ctx.players[pid], ctx, shirts, badges)
+                if cls:
+                    kits[cls] = uri
+    css = "".join(f".{cls}{{background-image:url({uri})}}" for cls, uri in sorted(kits.items()))
+    return f"<style>{css}</style>" if css else ""
+
+
+def plan_card(plan, ctx, shirts, badges, photos=None, keepable=()):
+    """`keepable`: ids of players the page has a plan for keeping."""
     photos = photos or {}
     if not plan:
         return ""
@@ -313,7 +332,7 @@ def plan_card(plan, ctx, shirts, badges, photos=None):
              if not w["moves"] and w["bank"] == prev["bank"]}
     tiles = "".join(_tile_html(w, n, photos) for n, w in enumerate(shown))
     stages = "".join(_stage_html(w, n, end, first_gw, ctx, photos, badges, shirts,
-                                 w["gw"] not in quiet)
+                                 w["gw"] not in quiet, keepable)
                      for n, w in enumerate(shown))
 
     moved = abs(plan["gain"]) >= 0.05
@@ -335,14 +354,6 @@ def plan_card(plan, ctx, shirts, badges, photos=None):
     else:
         chip_line = '<p class="plan-chips">Chip history unverified · no chip planned</p>'
 
-    kits = {}
-    for w in weeks:
-        for pid in w["xi"] + w["bench"]:
-            cls, uri = _kit_key(ctx.players[pid], ctx, shirts, badges)
-            if cls:
-                kits[cls] = uri
-    kit_css = "".join(f".{cls}{{background-image:url({uri})}}" for cls, uri in sorted(kits.items()))
-
     # The one home of the plan's rules: the page's other copies of them went.
     note = (f"Each week: best XI from your 15, captain twice, bench by its chance of "
             f"coming on (all of it on Bench Boost week). Roll, or one or two moves a week. "
@@ -354,13 +365,13 @@ def plan_card(plan, ctx, shirts, badges, photos=None):
             f"in the second half. Re-planned at every update.")
     ft = weeks[0]["ft_before"]
     return (
-        f'<style>{kit_css}</style>'
         f'<section class="plan-card" id="transfer-plan" tabindex="-1" aria-labelledby="plan-title">'
         f'<div class="plan-top card-head"><div><span class="lab">The plan &middot; {span}</span>'
         f'<h2 class="disp" id="plan-title">{_plural(len(weeks), "week").upper()}, MAPPED.'
         f'{components.info_btn()}</h2></div>'
         f'<span class="plan-ft"><b class="tnum">{ft}</b> free transfer{"" if ft == 1 else "s"}</span>'
         f'<span class="sub" hidden>{e(note)}</span></div>'
+        f'<div class="plan-kept" role="status" hidden></div>'
         f'<div class="plan-grid"><div class="plan-main">'
         f'<div class="wk-row" role="tablist" aria-label="Choose a gameweek">{tiles}</div>'
         f'<div class="stage">{stages}</div></div>'

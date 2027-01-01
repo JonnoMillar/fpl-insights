@@ -20,6 +20,7 @@ constraints worth keeping in mind when editing:
 
 import base64
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -45,7 +46,7 @@ import ticker
 import transfers
 import widget_feed
 from analysis import f
-from cards_common import LOGO_SVG, e, hook, icon
+from cards_common import LOGO_SVG, e, hook, icon, script_json
 from cards_squad import team_news, pick_team_pitch, pitch, squad_table
 from cards_planning import (captaincy_card, chip_planner_card,
     price_watch_card)
@@ -55,11 +56,12 @@ from cards_league import (chips_table, differential_card,
     league_position_series, league_table, rival_returns, rival_returns_window,
     rivals_card, template_pitch, template_xi, your_differentials)
 from cards_scout import scout_section
-from cards_plan import plan_card
+from cards_plan import plan_card, plan_kits
 
 
 CSS = (Path(__file__).with_name("dashboard.css")).read_text(encoding="utf-8")
 
+KEEP_JS = (Path(__file__).with_name("keep.js")).read_text(encoding="utf-8")
 PROFILE_JS = (Path(__file__).with_name("profile.js")).read_text(encoding="utf-8")
 CAPTAINCY_JS = (Path(__file__).with_name("captaincy.js")).read_text(encoding="utf-8")
 LEAGUECHART_JS = (Path(__file__).with_name("leaguechart.js")).read_text(encoding="utf-8")
@@ -262,9 +264,69 @@ def league_hero(d):
             f'{icon("mini-league", "league-cup")}</div>{tile_html}</section>')
 
 
-def render(d, standalone=True):
+CHIPS_UNAVAILABLE = (
+    '<section class="card" id="chip-planner" tabindex="-1"><div class="card-head"><h2>Chip planner unavailable</h2>'
+    '<span class="subvis">Needs fixture projections and selling prices; see the source status above.</span></div></section>')
+# The parts of the page the transfer plan decides, and where each one sits.
+PLAN_ROOTS = {"hero": ".hero", "pitch": ".squad-pitch", "plan": "#transfer-plan",
+              "chips": "#chip-planner"}
+
+
+def plan_parts(d):
+    hero, pitch_card = squad_overview(d)
+    return {"hero": hero, "pitch": pitch_card, "plan": d.get("plan", ""),
+            "chips": d["chip_planner"] or CHIPS_UNAVAILABLE}
+
+
+def keep_data(d, body, parts):
+    """(script element, its HTML unescaped): each way of keeping players the
+    plan would sell, as the parts of the page it changes. keep.js swaps them
+    in. Portraits are most of a part's weight and nearly all are on the page
+    already, so a part names those and carries only the new ones."""
+    plan = d.get("plan_data")
+    if not plan:
+        return "", ""
+    tail = 48
+
+    def key(uri):
+        return f"{len(uri)}-{uri[-tail:]}"
+
+    on_page = {}
+    for uri in set(re.findall(r'<img[^>]*?\ssrc="(data:[^"]+)"', body)):
+        on_page.setdefault(key(uri), set()).add(uri)
+    images = []
+
+    def token(m):
+        uri = m.group(1)
+        if on_page.get(key(uri)) == {uri}:
+            return f'src="~k{key(uri)}"'
+        if uri not in images:
+            images.append(uri)
+        return f'src="~i{images.index(uri)}"'
+
+    def sales(p):
+        return [[m["out"], m["in"]] for w in p["weeks"] for m in w["moves"]]
+
+    # Plans differ in few parts, so each distinct one is stored once.
+    blocks = {}
+    plans = {"": {"moves": sales(plan), "parts": {}}}
+    for kept, changes in (d.get("keeps") or {}).items():
+        new = {name: html for name, html in plan_parts({**d, **changes}).items()
+               if html != parts[name]}
+        plans["-".join(map(str, kept))] = {
+            "moves": sales(changes["plan_data"]),
+            "parts": {name: blocks.setdefault(html, len(blocks))
+                      for name, html in new.items()}}
+    data = {"squad": sorted(d["squad_ids"]), "roots": PLAN_ROOTS, "tail": tail,
+            "plans": plans, "images": images,
+            "html": [re.sub(r'src="(data:[^"]+)"', token, html) for html in blocks]}
+    return (f'<script type="application/json" id="keep-data">{script_json(data)}</script>',
+            "".join(blocks))
+
+
+def squad_overview(d):
+    """(the next-move hero, the starting XI card)."""
     ctx = d["ctx"]
-    title = d["team_name"]
     next_label = f"GW{d['next_gw']}" if d["next_gw"] <= 38 else "no upcoming gameweek"
     eh = d["entry_history"]
 
@@ -452,6 +514,47 @@ def render(d, standalone=True):
         weekly_gain = (f'<span class="preview-gain {"gain-negative" if preview_gain < 0 else "gain-positive"}">'
                        f'{e(next_label)} {gain_text} xP{" after hit" if preview_hit else ""}</span>')
 
+    pitch_html = f"""<section class="card squad-pitch">
+      <div class="team-sheet-head"><div class="card-head"><h2>Starting XI{components.info_btn()}</h2>
+        <span class="sub" hidden>xP weighs recent minutes, predicted line-ups, underlying numbers and the fixture. The same model scores every player on the page.</span>
+      </div>
+      <div class="pkview tabbar" role="tablist" aria-label="Pitch view">
+        <button class="pkbtn" role="tab" aria-selected="true" data-view="pk">Next gameweek</button>
+        <button class="pkbtn" role="tab" aria-selected="false" data-view="ov">Season</button>
+        <button class="pkbtn" role="tab" aria-selected="false" data-view="gw">Last gameweek</button>
+      </div>
+      </div>
+      <div class="pitch-controls">
+        <button type="button" data-pkview="pk" class="lineup-toggle" role="switch" aria-checked="false" {'disabled' if not d.get('transfer_pick_pitch') else ''}><span class="lineup-switch" aria-hidden="true"><span class="lineup-thumb"></span></span><span class="toggle-label"><span>Preview transfers</span>{weekly_gain}</span></button>
+        <div class="statsel" role="group" aria-label="Figure shown on the pitch" hidden>
+          <button class="stbtn" data-stat="p" aria-pressed="true">points</button>
+          <button class="stbtn" data-stat="g" aria-pressed="false">per game</button>
+          <button class="stbtn" data-stat="x" aria-pressed="false">xGI</button>
+        </div>
+        <button class="epbtn" aria-label="Projected points breakdown" aria-pressed="false"{'' if 'epside' in d['pick_pitch'] else ' hidden'}>Breakdown</button>
+      </div>
+      <div class="pitch-context" aria-live="polite">
+        <div data-pkview="pk">
+          <div class="lineup-summaries">
+            <p data-lineup="owned">{e(d.get('owned_lineup_note', 'Suggested XI unavailable: supported projections are required.'))}</p>
+            <p data-lineup="transfers" hidden>{e(d.get('transfer_lineup_note', 'Transfer preview unavailable.'))}</p>
+          </div>
+        </div>
+      </div>
+      <div class="pitch-panels">
+        <div class="pkpanel" data-view="ov" hidden>{d['pitch']}</div>
+        <div class="pkpanel" data-view="pk"><div class="lineup-variants">
+          <div data-lineup="owned">{d['pick_pitch']}</div>
+          <div data-lineup="transfers" hidden>{d.get('transfer_pick_pitch', '')}</div>
+        </div></div>
+      </div>
+    </section>"""
+    return hero_html, pitch_html
+
+
+def render(d, standalone=True):
+    title = d["team_name"]
+    parts = plan_parts(d)
     tab_buttons = "".join(
         f'<button class="tab" role="tab" aria-selected="{"true" if n == 0 else "false"}" '
         f'data-panel="{panel}">{icon(ico)}<span>{label}</span></button>'
@@ -494,42 +597,8 @@ def render(d, standalone=True):
 {source_notice(d)}
   <div class="panel" id="p-squad" role="tabpanel">
     <div class="squad-overview">
-    {hero_html}
-    <section class="card squad-pitch">
-      <div class="team-sheet-head"><div class="card-head"><h2>Starting XI{components.info_btn()}</h2>
-        <span class="sub" hidden>xP weighs recent minutes, predicted line-ups, underlying numbers and the fixture. The same model scores every player on the page.</span>
-      </div>
-      <div class="pkview tabbar" role="tablist" aria-label="Pitch view">
-        <button class="pkbtn" role="tab" aria-selected="true" data-view="pk">Next gameweek</button>
-        <button class="pkbtn" role="tab" aria-selected="false" data-view="ov">Season</button>
-        <button class="pkbtn" role="tab" aria-selected="false" data-view="gw">Last gameweek</button>
-      </div>
-      </div>
-      <div class="pitch-controls">
-        <button type="button" data-pkview="pk" class="lineup-toggle" role="switch" aria-checked="false" {'disabled' if not d.get('transfer_pick_pitch') else ''}><span class="lineup-switch" aria-hidden="true"><span class="lineup-thumb"></span></span><span class="toggle-label"><span>Preview transfers</span>{weekly_gain}</span></button>
-        <div class="statsel" role="group" aria-label="Figure shown on the pitch" hidden>
-          <button class="stbtn" data-stat="p" aria-pressed="true">points</button>
-          <button class="stbtn" data-stat="g" aria-pressed="false">per game</button>
-          <button class="stbtn" data-stat="x" aria-pressed="false">xGI</button>
-        </div>
-        <button class="epbtn" aria-label="Projected points breakdown" aria-pressed="false"{'' if 'epside' in d['pick_pitch'] else ' hidden'}>Breakdown</button>
-      </div>
-      <div class="pitch-context" aria-live="polite">
-        <div data-pkview="pk">
-          <div class="lineup-summaries">
-            <p data-lineup="owned">{e(d.get('owned_lineup_note', 'Suggested XI unavailable: supported projections are required.'))}</p>
-            <p data-lineup="transfers" hidden>{e(d.get('transfer_lineup_note', 'Transfer preview unavailable.'))}</p>
-          </div>
-        </div>
-      </div>
-      <div class="pitch-panels">
-        <div class="pkpanel" data-view="ov" hidden>{d['pitch']}</div>
-        <div class="pkpanel" data-view="pk"><div class="lineup-variants">
-          <div data-lineup="owned">{d['pick_pitch']}</div>
-          <div data-lineup="transfers" hidden>{d.get('transfer_pick_pitch', '')}</div>
-        </div></div>
-      </div>
-    </section>
+    {parts['hero']}
+    {parts['pitch']}
     </div>
     {d['captaincy']}
     {d['findings']}
@@ -540,9 +609,9 @@ def render(d, standalone=True):
   </div>
 
   <div class="panel" id="p-market" role="tabpanel" hidden>
-    {d.get('plan', '')}
+    {d.get('plan_kits', '')}{parts['plan']}
     {d.get('deck', '')}
-    {d['chip_planner'] or '<section class="card" id="chip-planner" tabindex="-1"><div class="card-head"><h2>Chip planner unavailable</h2><span class="subvis">Needs fixture projections and selling prices; see the source status above.</span></div></section>'}
+    {parts['chips']}
     {d['fixture_runs']}
     {d['ticker']}
     {d['price_watch']}
@@ -582,7 +651,8 @@ def render(d, standalone=True):
 """
     # Every face opens one profile; its data covers exactly the players the
     # page shows, and the build stops if a face would open nothing.
-    body += playerprofile.island(body, d.get("profiles"))
+    keep_island, keep_html = keep_data(d, body, parts)
+    body += playerprofile.island(body + keep_html, d.get("profiles")) + keep_island
     # Noto Sans is requested as a weight range: the CSS uses 400 to 900, and a
     # narrower request would silently synthesise the heavy weights.
     fonts = (
@@ -593,7 +663,7 @@ def render(d, standalone=True):
     )
     head = f"<title>FPL Insights · {e(title)}</title>{FAVICON}{SOCIAL_META}{fonts}<style>{CSS}{ICON_CSS}</style>"
     page = (
-        f"{head}{body}<script>{JS}</script>"
+        f"{head}{body}<script>{KEEP_JS}</script><script>{JS}</script>"
         f"<script>{PROFILE_JS}</script><script>{CAPTAINCY_JS}</script>"
         f"<script>{LEAGUECHART_JS}</script><script>{TICKER_JS}</script>"
         f"<script>{SCOUT_JS}</script><script>{PLANVIEW_JS}</script>"
@@ -603,7 +673,7 @@ def render(d, standalone=True):
     return (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"{head}</head><body>{body}<script>{JS}</script>"
+        f"{head}</head><body>{body}<script>{KEEP_JS}</script><script>{JS}</script>"
         f"<script>{PROFILE_JS}</script>"
         f"<script>{CAPTAINCY_JS}</script>"
         f"<script>{LEAGUECHART_JS}</script>"
@@ -1082,117 +1152,156 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
                                player_figures(ctx, el, next_gw, proj, market))
         # Portraits for the plan's move cards: the owned side is already
         # loaded, the signings are a few requests, once each.
-        for week in plan["weeks"] if plan else ():
+        for week in (w for p in ([plan, *plan["keeps"].values()] if plan else ()) for w in p["weeks"]):
             for move in week["moves"]:
                 for pid in (move["out"], move["in"]):
                     if pid not in photos:
                         photos[pid] = fplapi.photo_data_uri(ctx.players[pid])
-    action = next_action.choose(plan, free_ts, moves_available, next_gw,
-        (("freehit", "Free Hit", fh),), used if chips_verified else None)
-    # The brief and preview repeat the plan's first-week moves.
-    action["moves"] = [{"out": reports[move["out"]], "in": ctx.players[move["in"]]}
-                       for move in action.get("moves", [])]
-    chip_name = {"freehit": "Free Hit", "3xc": "Triple Captain", "bboost": "Bench Boost"}.get(action.get("chip"))
-    chip_note = chip_name or ""
-    if action.get("chip") == "freehit":
-        chip_note += " — replacement squad is in the chip planner"
-    preview_reports, preview_eps, transfer_lineup = [], {}, None
-    preview_blanks = set()
-    moves = action.get("moves", [])
-    preview_note = "No suggested transfers to preview."
-    if owned_lineup and moves:
-        try:
-            preview_reports = [analysis.build_player(ctx, move["in"]["id"], ttl=ttl) for move in moves]
-            changed = next_squad.apply_transfers(xi + bench, preview_reports, moves, bank, sell_values)
-            if changed:
-                preview_eps = dict(eps_by_id)
-                for r in preview_reports:
-                    photos[r.element["id"]] = fplapi.photo_data_uri(r.element)
-                    ep = analysis.expected_points(r, ctx, proj, next_gw, market=market, baselines=baselines)
-                    if ep:
-                        preview_eps[r.element["id"]] = ep
-                preview_blanks = {r.element["id"] for r in changed if not any(
-                    fx.get("event") == next_gw and r.element["team"] in (fx["team_h"], fx["team_a"])
-                    for fx in ctx.fixtures)}
-                transfer_lineup = next_squad.from_plan(changed, preview_eps, plan["weeks"][0], preview_blanks)
-            preview_note = (f"Preview only · {len(moves)} transfer{'s' if len(moves) != 1 else ''} · {analysis.transfer_cost(len(moves), free_ts)}-point hit."
-                            if transfer_lineup else "Transfer preview unavailable: a legal, affordable squad and supported projections are required.")
-            fplapi.note("transfer preview", bool(transfer_lineup), "Recommended moves verified" if transfer_lineup else preview_note)
-        except fplapi.FplError as ex:
-            preview_note = "Transfer preview unavailable: incoming player history could not be loaded."
-            fplapi.note("transfer preview", False, str(ex)[:120])
+    def plan_sections(plan, keepable, report=False):
+        """Everything on the page that follows from a plan. Built for the
+        plan itself, then for each plan that keeps a player it would sell."""
+        action = next_action.choose(plan, free_ts, moves_available, next_gw,
+            (("freehit", "Free Hit", fh),), used if chips_verified else None)
+        # The brief and preview repeat the plan's first-week moves.
+        action["moves"] = [{"out": reports[move["out"]], "in": ctx.players[move["in"]]}
+                           for move in action.get("moves", [])]
+        chip_name = {"freehit": "Free Hit", "3xc": "Triple Captain", "bboost": "Bench Boost"}.get(action.get("chip"))
+        chip_note = chip_name or ""
+        if action.get("chip") == "freehit":
+            chip_note += " — replacement squad is in the chip planner"
+        preview_reports, preview_eps, transfer_lineup = [], {}, None
+        preview_blanks = set()
+        moves = action.get("moves", [])
+        preview_note = "No suggested transfers to preview."
+        if owned_lineup and moves:
+            try:
+                preview_reports = [analysis.build_player(ctx, move["in"]["id"], ttl=ttl) for move in moves]
+                changed = next_squad.apply_transfers(xi + bench, preview_reports, moves, bank, sell_values)
+                if changed:
+                    preview_eps = dict(eps_by_id)
+                    for r in preview_reports:
+                        photos[r.element["id"]] = fplapi.photo_data_uri(r.element)
+                        ep = analysis.expected_points(r, ctx, proj, next_gw, market=market, baselines=baselines)
+                        if ep:
+                            preview_eps[r.element["id"]] = ep
+                    preview_blanks = {r.element["id"] for r in changed if not any(
+                        fx.get("event") == next_gw and r.element["team"] in (fx["team_h"], fx["team_a"])
+                        for fx in ctx.fixtures)}
+                    transfer_lineup = next_squad.from_plan(changed, preview_eps, plan["weeks"][0], preview_blanks)
+                preview_note = (f"Preview only · {len(moves)} transfer{'s' if len(moves) != 1 else ''} · {analysis.transfer_cost(len(moves), free_ts)}-point hit."
+                                if transfer_lineup else "Transfer preview unavailable: a legal, affordable squad and supported projections are required.")
+                if report:
+                    fplapi.note("transfer preview", bool(transfer_lineup), "Recommended moves verified" if transfer_lineup else preview_note)
+            except fplapi.FplError as ex:
+                preview_note = "Transfer preview unavailable: incoming player history could not be loaded."
+                if report:
+                    fplapi.note("transfer preview", False, str(ex)[:120])
 
-    def team_pitch(team, scores, incoming_ids=()):
-        if not team:
-            return '<p class="lineup-unavailable">Suggested XI unavailable. Supported single-fixture projections for the squad are required. Your published team remains available in Season and Last gameweek.</p>'
-        # select() permits missing scores only for confirmed blanks.
-        team_eps = [(r, scores.get(r.element["id"], {"total": 0.0})) for r in team["xi"] + team["bench"]]
-        return pick_team_pitch(team["xi"], team["bench"], ctx, badges, shirts,
-                               team["captain"], team["vice"], proj, market, next_gw, team_eps, incoming_ids)
+        def team_pitch(team, scores, incoming_ids=()):
+            if not team:
+                return '<p class="lineup-unavailable">Suggested XI unavailable. Supported single-fixture projections for the squad are required. Your published team remains available in Season and Last gameweek.</p>'
+            # select() permits missing scores only for confirmed blanks.
+            team_eps = [(r, scores.get(r.element["id"], {"total": 0.0})) for r in team["xi"] + team["bench"]]
+            return pick_team_pitch(team["xi"], team["bench"], ctx, badges, shirts,
+                                   team["captain"], team["vice"], proj, market, next_gw, team_eps, incoming_ids)
 
-    def team_note(team, label):
-        if not team:
-            return "Suggested XI unavailable: supported projections are required."
-        note = f"{label} · {'–'.join(map(str, team['formation']))}"
-        if label == "Transfer preview" and hit:
-            note += f" · {hit}-point hit"
-        return note + (f" · {chip_note}" if chip_note else "")
+        def team_note(team, label):
+            if not team:
+                return "Suggested XI unavailable: supported projections are required."
+            note = f"{label} · {'–'.join(map(str, team['formation']))}"
+            if label == "Transfer preview" and hit:
+                note += f" · {hit}-point hit"
+            return note + (f" · {chip_note}" if chip_note else "")
 
-    def team_brief(team):
-        if not team or action.get("chip") == "freehit":
-            return {}
-        player = next(r for r in team["xi"] if r.element["id"] == team["captain"])
-        return {"captain": player.name, "captain_id": player.element["id"]}
+        def team_brief(team):
+            if not team or action.get("chip") == "freehit":
+                return {}
+            player = next(r for r in team["xi"] if r.element["id"] == team["captain"])
+            return {"captain": player.name, "captain_id": player.element["id"]}
 
-    owned_total = next_squad.projected_total(owned_lineup, eps_by_id, blank_ids, action.get("chip"))
-    transfer_total = next_squad.projected_total(transfer_lineup, preview_eps, preview_blanks, action.get("chip"))
-    hit = analysis.transfer_cost(len(moves), free_ts) if transfer_lineup else 0
-    week_projection = {"owned": owned_total, "transfers": transfer_total - hit if transfer_total is not None else None,
-                       "gain": transfer_total - owned_total - hit if transfer_total is not None and owned_total is not None else None,
-                       "hit": hit}
+        owned_total = next_squad.projected_total(owned_lineup, eps_by_id, blank_ids, action.get("chip"))
+        transfer_total = next_squad.projected_total(transfer_lineup, preview_eps, preview_blanks, action.get("chip"))
+        hit = analysis.transfer_cost(len(moves), free_ts) if transfer_lineup else 0
+        week_projection = {"owned": owned_total, "transfers": transfer_total - hit if transfer_total is not None else None,
+                           "gain": transfer_total - owned_total - hit if transfer_total is not None and owned_total is not None else None,
+                           "hit": hit}
 
-    # The faces and crests the Squad tab's move and captain cards stand on.
-    # Each move carries figures, not a sentence: the two players' next
-    # opponents, form and one chance figure. The move's gain is one figure
-    # for the whole move, in the brief's head.
+        # The faces and crests the Squad tab's move and captain cards stand on.
+        # Each move carries figures, not a sentence: the two players' next
+        # opponents, form and one chance figure. The move's gain is one figure
+        # for the whole move, in the brief's head.
+        brief_moves = []
+        for move in moves:
+            out_el, in_el = move["out"].element, move["in"]
+            brief_moves.append({
+                "out_id": out_el["id"], "out_name": out_el["web_name"],
+                "out_photo": photos.get(out_el["id"]),
+                "in_id": in_el["id"], "in_name": in_el["web_name"],
+                "in_photo": fplapi.photo_data_uri(in_el, big=True),
+                "in_club": ctx.team_name(in_el["team"]), "in_price": in_el["now_cost"] / 10,
+                "opp": next_opponent(ctx, in_el["team"], next_gw, badges),
+                "out_opp": next_opponent(ctx, out_el["team"], next_gw, badges),
+                "figs": (player_figures(ctx, out_el, next_gw, proj, market),
+                         player_figures(ctx, in_el, next_gw, proj, market)),
+            })
+        captains = {}
+        for mode, team, scores in (("owned", owned_lineup, eps_by_id),
+                                   ("transfers", transfer_lineup, preview_eps)):
+            if not team or action.get("chip") == "freehit":
+                continue
+            player = next(r for r in team["xi"] if r.element["id"] == team["captain"])
+            ep = scores.get(player.element["id"]) or {}
+            captains[mode] = {
+                "id": player.element["id"], "name": player.name,
+                "photo": fplapi.photo_data_uri(player.element, big=True),
+                "opp": next_opponent(ctx, player.element["team"], next_gw, badges),
+                "xp": ep.get("total"),
+            }
+
+        return {
+            "next_action": action, "plan_data": plan,
+            "plan": plan_card(plan, ctx, shirts, badges, photos, keepable),
+            "pick_pitch": team_pitch(owned_lineup, eps_by_id),
+            "transfer_pick_pitch": team_pitch(transfer_lineup, preview_eps, {r.element["id"] for r in preview_reports}) if transfer_lineup else "",
+            "owned_brief": team_brief(owned_lineup),
+            "transfers_brief": team_brief(transfer_lineup),
+            "week_projection": week_projection,
+            "brief_moves": brief_moves,
+            "captains": captains,
+            "chip_note": chip_note,
+            "owned_lineup_note": team_note(owned_lineup, "Current squad"),
+            "transfer_lineup_note": team_note(transfer_lineup, "Transfer preview"),
+            "transfer_preview_note": preview_note,
+            "chip_planner": chip_planner_card(fh, tc, bb, wc, used, xi, bench,
+                                              ctx, badges, shirts, proj, market,
+                                              next_gw, plan=plan),
+        }, preview_reports, preview_eps
+
+    keeps = (plan or {}).get("keeps", {})
+
+    def keepable(kept, shown):
+        return {m["out"] for w in shown["weeks"] for m in w["moves"]
+                if tuple(sorted({*kept, m["out"]})) in keeps}
+
+    decided, signings, signing_eps = plan_sections(
+        plan, keepable((), plan) if plan else (), report=True)
+    kept_sections = {}
+    for kept, other in keeps.items():
+        kept_sections[kept], more, eps = plan_sections(other, keepable(kept, other))
+        signings += more
+        signing_eps = {**eps, **signing_eps}
+
     plan_moves = {(m["out"], m["in"]) for w in (plan or {}).get("weeks", []) for m in w["moves"]}
     end_gw = plan["weeks"][-1]["gw"] if plan and plan.get("weeks") else None
-    brief_moves = []
-    for move in moves:
-        out_el, in_el = move["out"].element, move["in"]
-        brief_moves.append({
-            "out_id": out_el["id"], "out_name": out_el["web_name"],
-            "out_photo": photos.get(out_el["id"]),
-            "in_id": in_el["id"], "in_name": in_el["web_name"],
-            "in_photo": fplapi.photo_data_uri(in_el, big=True),
-            "in_club": ctx.team_name(in_el["team"]), "in_price": in_el["now_cost"] / 10,
-            "opp": next_opponent(ctx, in_el["team"], next_gw, badges),
-            "out_opp": next_opponent(ctx, out_el["team"], next_gw, badges),
-            "figs": (player_figures(ctx, out_el, next_gw, proj, market),
-                     player_figures(ctx, in_el, next_gw, proj, market)),
-        })
-    captains = {}
-    for mode, team, scores in (("owned", owned_lineup, eps_by_id),
-                               ("transfers", transfer_lineup, preview_eps)):
-        if not team or action.get("chip") == "freehit":
-            continue
-        player = next(r for r in team["xi"] if r.element["id"] == team["captain"])
-        ep = scores.get(player.element["id"]) or {}
-        captains[mode] = {
-            "id": player.element["id"], "name": player.name,
-            "photo": fplapi.photo_data_uri(player.element, big=True),
-            "opp": next_opponent(ctx, player.element["team"], next_gw, badges),
-            "xp": ep.get("total"),
-        }
-
     return {
         "ctx": ctx,
-        "next_action": action,
-        "plan": plan_card(plan, ctx, shirts, badges, photos),
+        **decided,
+        "keeps": kept_sections,
+        "squad_ids": [r.element["id"] for r in xi + bench],
+        "plan_kits": plan_kits([plan, *keeps.values()], ctx, shirts, badges) if plan else "",
         "deck": components.transfer_deck(
             swaps, pairings, pair_hit, end_gw=end_gw, plan_moves=plan_moves,
             kneejerk={"id": kj["id"], "points": kj["points"], "gw": gw} if kj else None),
-        "plan_data": plan,
         "captain_summary": cap_matrix["candidates"][0] if cap_matrix and advice_supported else None,
         "gw": gw,
         "team_name": meta.get("name", "My team"),
@@ -1205,20 +1314,6 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
         "my_xgi": my_xgi,
         "xgi_note": xgi_note,
         "pitch": pitch(xi, bench, ctx, badges, shirts, cap, vice, gw=gw),
-        "pick_pitch": team_pitch(owned_lineup, eps_by_id),
-        "transfer_pick_pitch": team_pitch(transfer_lineup, preview_eps, {r.element["id"] for r in preview_reports}) if transfer_lineup else "",
-        "owned_brief": team_brief(owned_lineup),
-        "transfers_brief": team_brief(transfer_lineup),
-        "week_projection": week_projection,
-        "brief_moves": brief_moves,
-        "captains": captains,
-        "chip_note": chip_note,
-        "owned_lineup_note": team_note(owned_lineup, "Current squad"),
-        "transfer_lineup_note": team_note(transfer_lineup, "Transfer preview"),
-        "transfer_preview_note": preview_note,
-        "chip_planner": chip_planner_card(fh, tc, bb, wc, used, xi, bench,
-                                          ctx, badges, shirts, proj, market,
-                                          next_gw, plan=plan),
         "captaincy": captaincy_card(cap_matrix),
         "squad_table": squad_table(xi + bench, ctx, cap, vice, eps_by_id=eps_by_id),
         "ticker": ticker.fixture_ticker(xi + bench, ctx, proj, next_gw,
@@ -1229,8 +1324,8 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
                                                     lenses=scout.fixture_lenses(scout_fixtures, 6)),
         "profiles": playerprofile.build(
             ctx, scout_live, proj, next_gw, market, baselines, scout_priors, profile_badges,
-            eps=preview_eps or eps_by_id,
-            reports={**reports, **{r.element["id"]: r for r in preview_reports}},
+            eps=signing_eps or eps_by_id,
+            reports={**reports, **{r.element["id"]: r for r in signings}},
             pools=scout_pools),
         "findings": team_news(list(reports.values()), ctx,
                               xi_ids={r.element["id"] for r in xi}),
@@ -1256,7 +1351,7 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
                                           next_gw if advice_supported else None,
                                           market if advice_supported else {}, baselines, eps_by_id if advice_supported else {}),
         "widget": widget_feed.export(ctx, next_gw if advice_supported else None,
-                                     action if advice_supported else {}, captains,
+                                     decided["next_action"] if advice_supported else {}, decided["captains"],
                                      xi, bench, pw),
         "overall_rank": meta.get("summary_overall_rank"),
         "gw_average": gw_average,

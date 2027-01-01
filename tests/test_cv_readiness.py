@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -102,6 +103,39 @@ class DocumentTests(unittest.TestCase):
         self.assertIn('class="cast cast-cap" data-lineup="owned"', roll)
         self.assertIn('class="hero-cap" data-lineup="owned"', roll)   # named beside his figure
         self.assertNotIn('class="face board-face"', roll)              # and not repeated on the board
+
+
+class KeepDataTests(unittest.TestCase):
+    def test_a_kept_player_swaps_only_the_parts_that_change(self):
+        old, new = "data:image/png;base64," + "A" * 80, "data:image/png;base64," + "B" * 80
+        week = lambda *m: {"weeks": [{"moves": [{"out": o, "in": i} for o, i in m]}]}
+        data = DocumentTests._minimal_data(
+            plan=f'<section id="transfer-plan"><img class="cut" src="{old}" alt=""></section>',
+            plan_data=week((8, 20)), squad_ids=[8, 9], keeps={(8,): {
+                "plan_data": week((9, 21)),
+                "plan": f'<section id="transfer-plan"><img src="{new}"><img src="{old}"></section>'}})
+        html = dashboard.render(data, standalone=True)
+        found = re.search(r'id="keep-data">(.*?)</script>', html).group(1)
+        kept = json.loads(found)
+        self.assertEqual(kept["plans"][""], {"moves": [[8, 20]], "parts": {}})
+        self.assertEqual(kept["plans"]["8"]["moves"], [[9, 21]])
+        self.assertEqual(list(kept["plans"]["8"]["parts"]), ["plan"])
+        # The portrait already on the page is named, the new one is carried.
+        self.assertEqual(kept["images"], [new])
+        self.assertNotIn(old, found)
+        block = kept["html"][kept["plans"]["8"]["parts"]["plan"]]
+        self.assertIn(f"~k{len(old)}-{old[-kept['tail']:]}", block)
+
+    def test_a_block_shared_by_two_plans_is_stored_once(self):
+        week = lambda *m: {"weeks": [{"moves": [{"out": o, "in": i} for o, i in m]}]}
+        other = {"plan_data": week(), "plan": '<section id="transfer-plan">Roll</section>'}
+        data = DocumentTests._minimal_data(plan='<section id="transfer-plan">Sell</section>',
+                                           plan_data=week((8, 20)), squad_ids=[8, 9],
+                                           keeps={(8,): other, (8, 9): other})
+        html = dashboard.render(data, standalone=True)
+        kept = json.loads(re.search(r'id="keep-data">(.*?)</script>', html).group(1))
+        self.assertEqual(kept["html"], ['<section id="transfer-plan">Roll</section>'])
+        self.assertEqual(kept["plans"]["8-9"]["parts"], {"plan": 0})
 
 
 class SelectionTests(unittest.TestCase):

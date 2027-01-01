@@ -353,8 +353,13 @@ def shirt_data_uri(team_code, keeper=False):
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
+_photos = {}
+
+
 def photo_data_uri(photo_field, max_bytes=26000, big=False):
-    """Player portrait, squeezed down before embedding.
+    """Player portrait, squeezed down before embedding. Encoding one takes
+    seconds on a slow machine and a build asks for the same faces many times
+    over, so each is done once per run.
 
     The Premier League serve these as 96 KB PNGs, which across a squad would
     add well over a megabyte to a page you open on a phone. Pillow, if it is
@@ -372,6 +377,13 @@ def photo_data_uri(photo_field, max_bytes=26000, big=False):
         club = ""
     if not pid:
         return None
+    key = (pid, club, max_bytes, big)
+    if key not in _photos:
+        _photos[key] = _encode_photo(pid, club, max_bytes, big)
+    return _photos[key]
+
+
+def _encode_photo(pid, club, max_bytes, big):
     raw = _asset(PHOTO_URL.format(pid=pid), f"portrait500_{pid}_{club}.png", ttl=7 * 86400)
     if not raw and pid != "placeholder":
         raw = _asset(PHOTO_URL.format(pid="placeholder"), "portrait500_placeholder.png", ttl=7 * 86400)

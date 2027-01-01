@@ -1,6 +1,18 @@
 # HANDOFF — FPL Insights
 
-Last updated: 1 January 2027 (model review, published to main). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
+Last updated: 1 January 2027 (keep a player, published to main). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
+
+## Keep a player, 1 January 2027 (published to main)
+
+Jonno wanted a way to dismiss a transfer suggestion, such as selling someone just bought for a punt. Each planned sale has a "Keep <player>" button; the plan, Squad next move, chips and other options then switch to the plan that leaves him alone, with Undo on the plan card.
+
+- `planner.keep_plans` plans again for each player the plan would sell, and for what those plans sell, up to `KEEP_PLANS` (24). Live GW20 squad: 3 extra plans, then 15 an hour later once the plan had three sales. A deliberately poor squad reached 24 in about a minute.
+- `dashboard.build` runs `plan_sections` per plan; `keep_data` ships only the parts that differ (`PLAN_ROOTS`), with portraits already on the page named rather than repeated and each distinct block stored once. 15 extra plans add 0.57 MB, about 100 KB compressed.
+- `keep.js` runs before the other scripts, swaps the parts in from `localStorage` (`fpl-keep`), and reloads after a click. Ids no longer in the squad are ignored.
+- Per browser: a phone and a laptop each have their own list. `widget.json` and the phone alerts still follow the default plan.
+- `fplapi.photo_data_uri` now encodes each portrait once per run: re-encoding was most of a local build's time, and every extra plan repeated it.
+- Verified 1 January: 177 tests, full build with every source OK, Keep/Undo/reload clicked through at 1440/375/320 with no overflow or console errors. Repeated on a fresh full build of the final code before pushing.
+- An automatic "don't undo a recent transfer" rule was dropped: the model cannot tell a punt from a mistake.
 
 ## Model review, 1 January 2027 (published to main)
 

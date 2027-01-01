@@ -51,6 +51,7 @@ import transfers
 
 HORIZON = 8          # gameweeks planned; moves may be made in any of them
 SHOW_WEEKS = 3       # weeks of moves shown before "later gameweeks"
+KEEP_PLANS = 24       # plans built around players the manager may choose to keep
 CHIP_LOOKAHEAD = 12  # weeks scanned for an unused chip's best remaining week
 DECAY = 0.9          # per-week discount: later projections are less certain
 FT_VALUE = 1.5       # a free transfer still banked at the end
@@ -146,12 +147,15 @@ class Planner:
         extra points from waiting, up to week index "hold_until".
     urgent: ids whose move justifies a hit in the first week - squad
         starters ruled out, and must-have signings. No hits otherwise.
+    keep: ids never sold. cache: week scores shared between planners over the
+        same rows and values.
     """
 
     def __init__(self, rows, values, squad, sell, bank, ft, caps,
                  chips=(), horizon=HORIZON, act_weeks=HORIZON,
-                 enabler_floor=None, urgent=()):
+                 enabler_floor=None, urgent=(), keep=(), cache=None):
         self.rows, self.values = rows, values
+        self.keep = frozenset(keep)
         self.urgent = frozenset(urgent)
         self.squad0 = frozenset(squad)
         self.sell0 = dict(sell)
@@ -165,7 +169,7 @@ class Planner:
         self.end = max(horizon, min(map(len, values.values()), default=0))
         self.w = weights(max(self.end, max((c["last"] + 1 for c in self.chips),
                                            default=0)))
-        self._cache = {}
+        self._cache = {} if cache is None else cache
         self.enablers = self._enablers()
         self.floor = (len(self.enablers) if enabler_floor is None
                       else enabler_floor)
@@ -292,7 +296,7 @@ class Planner:
                           cheap[:CHEAP_CANDIDATES_PER_POS])
 
         moves = set()
-        for o in self.squad0:
+        for o in self.squad0 - self.keep:
             pos = self.rows[o]["pos"]
             pool, cheap = cands.get(pos, ([], []))
             scored = []
@@ -561,6 +565,8 @@ def build(ctx, squad_reports, proj, market, baselines, next_gw, bank,
     best = planner.run()
     idle = baseline(planner)
     out = describe(planner, best, idle, gws, ctx, proj, captain_first)
+    keeps = keep_plans(planner, best, lambda p, b: describe(
+        p, b, idle, gws, ctx, proj, captain_first))
     # Scored only after the plan is fixed: a compared squad's players join
     # the scored pool here, so they can never become the plan's own signings.
     out["compare"] = {}
@@ -574,6 +580,33 @@ def build(ctx, squad_reports, proj, market, baselines, next_gw, bank,
         ids = frozenset(ids)
         out["compare"][name] = (sum(_display_points(planner, ids, i, None) for i in range(h))
                                 if ids <= set(rows) else None)
+    for kept in keeps.values():
+        kept["compare"] = out["compare"]
+    out["keeps"] = keeps
+    return out
+
+
+def keep_plans(planner, best, finish, limit=KEEP_PLANS):
+    """{sorted tuple of kept ids: plan}: the plan again for each player it
+    would sell, should the manager keep him, then for each that one would
+    sell, and so on. The page cannot plan, so every choice it offers has to
+    be here; `limit` bounds the build, smallest sets first."""
+    def sold(state):
+        return [o for w in state["weeks"] for o, _ in w["moves"]]
+
+    out = {}
+    queue = [frozenset({o}) for o in sold(best)]
+    for keep in queue:
+        key = tuple(sorted(keep))
+        if key in out or len(out) >= limit:
+            continue
+        p = Planner(planner.rows, planner.values, planner.squad0, planner.sell0,
+                    planner.bank0, planner.ft0, planner.caps, planner.chips,
+                    horizon=planner.h, act_weeks=planner.act, enabler_floor=planner.floor,
+                    urgent=planner.urgent, keep=keep, cache=planner._cache)
+        state = p.run()
+        out[key] = finish(p, state)
+        queue.extend(keep | {o} for o in sold(state))
     return out
 
 

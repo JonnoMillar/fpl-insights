@@ -417,10 +417,15 @@ def transfer_deck(singles, pairs, hit=4, end_gw=None, plan_moves=(), kneejerk=No
                     else f"after the −{hit},<br>{window}")
             faces = [leg.get("in_photo") for leg in legs]
             short = " + ".join(leg["in"]["web_name"] for leg in legs)
+        # What the option does, for keep.js: it drops sales of a kept player.
+        legs_attr = " ".join(f'{leg["out"].element["id"]}-{leg["in"]["id"]}'
+                             for leg in (r["legs"] if kind == "pair" else [r]))
         # The shimmer sits on the card and the photo panel's ground, never
         # across the players standing in front of it.
         cards.append(
-            f'<article class="deck-card deck-{kind}" data-k="{k}" aria-roledescription="slide" '
+            f'<article class="deck-card deck-{kind}" data-k="{k}" data-moves="{legs_attr}" '
+            f'data-name="{e(short)}"{" data-plain-pair" if kind == "pair" and not r.get("tag") else ""} '
+            f'aria-roledescription="slide" '
             f'aria-label="{k + 1} of {len(options)}: {e(short)}">'
             f'<div class="foil" aria-hidden="true"></div>'
             f'<div class="deck-photo"><div class="foil" aria-hidden="true"></div>'
@@ -436,13 +441,11 @@ def transfer_deck(singles, pairs, hit=4, end_gw=None, plan_moves=(), kneejerk=No
             f'<span class="faces">{face_html}</span><b>{e(short)}</b>'
             f'<span class="tnum">{gain:+.1f}</span></button></li>')
     n = len(options)
-    count = {1: "ONE", 2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX", 7: "SEVEN",
-             8: "EIGHT", 9: "NINE", 10: "TEN", 11: "ELEVEN", 12: "TWELVE"}.get(n, str(n))
     return (
         '<section class="deck-panel" id="other-transfers" aria-labelledby="deck-title">'
         '<div class="deck-intro"><span class="lab">Other transfer options</span>'
-        f'<h2 class="disp" id="deck-title">{count} MORE WORTH A LOOK.</h2>'
-        f'<span class="deck-pos tnum" aria-live="polite"><b>1</b> of {n}</span>'
+        f'<h2 class="disp" id="deck-title">ALSO WORTH A LOOK.</h2>'
+        f'<span class="deck-pos tnum" aria-live="polite"><b>1</b> of <span class="deck-n">{n}</span></span>'
         '<div class="deck-btns">'
         f'<button class="deck-btn" type="button" data-step="-1" aria-label="Previous option">{icon("previous")}</button>'
         f'<button class="deck-btn" type="button" data-step="1" aria-label="Next option">{icon("next")}</button>'
