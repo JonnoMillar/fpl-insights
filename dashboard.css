@@ -1689,7 +1689,6 @@ dialog.pf::backdrop{background:rgb(22 0 26 / 62%)}
 .pf-last{display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; margin-top:12px; font-size:14px}
 .pf-xphead{margin-top:16px; margin-bottom:6px; align-items:center}
 .pf-xphead .lab b{color:var(--night); font-size:14px}
-.pf-xphead .note{flex-basis:100%; margin:0; font-size:13px; color:var(--muted)}
 .pf-parts{list-style:none; padding:0; display:grid; gap:5px}
 .pf-parts li{display:grid; grid-template-columns:130px minmax(0,1fr) 54px; align-items:center; gap:10px; font-size:13px; font-weight:600}
 .pf-parts i{height:8px; border-radius:4px; background:var(--line); overflow:hidden}

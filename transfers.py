@@ -21,6 +21,7 @@ Two constraints shape the implementation:
 """
 
 import analysis
+import playing_time
 import squadbuilder
 from analysis import f, per90
 
@@ -61,34 +62,42 @@ RATE_FLOOR = 0.01
 # used to do - means a player who keeps scoring is never credited for it.
 XG_WEIGHT = 0.75
 
-# A player with no football behind him this season is not evidence of an
-# average starter; he is evidence of nothing. Below this many minutes his
-# expected involvement is tempered toward a squad player's, however
-# confidently a predicted-lineup feed names him. Roughly two full matches.
-EVIDENCE_MINUTES = 180.0
+# What an expected goal or assist turns into, by position: 2025/26 and 2026/27
+# agree to within a few points. Defenders finish worse than their chances, and
+# FPL credits assists expected assists never see - won penalties, rebounds,
+# deflections - above all to forwards.
+GOALS_PER_XG = {"DEF": 0.72, "MID": 0.97, "FWD": 0.95}
+ASSISTS_PER_XA = {"DEF": 1.25, "MID": 1.30, "FWD": 2.30}
+
+# Defensive contributions are plentiful enough per match to trust sooner than
+# goals are.
+DEFCON_PRIOR_MINUTES = 200.0
+
+
+def _returns(el, pos):
+    """(goals, assists) a player's season has been worth: mostly what his
+    chances should have brought, the rest what they did."""
+    return (XG_WEIGHT * GOALS_PER_XG.get(pos, 1.0) * f(el.get("expected_goals"))
+            + (1 - XG_WEIGHT) * el.get("goals_scored", 0),
+            XG_WEIGHT * ASSISTS_PER_XA.get(pos, 1.0) * f(el.get("expected_assists"))
+            + (1 - XG_WEIGHT) * el.get("assists", 0))
 
 
 def _acc_new():
     return {"min": 0.0, "xg": 0.0, "xa": 0.0, "bonus": 0.0, "dc": 0.0,
-            "bps": 0.0, "xgi": 0.0, "saves": 0.0}
+            "bps": 0.0, "saves": 0.0}
 
 
 def _acc_add(a, el, ctx, mins):
     a["min"] += mins
     # Real returns sit alongside expected ones so the blend below has a
     # like-for-like average to shrink toward.
-    a["xg"] += (XG_WEIGHT * f(el.get("expected_goals"))
-                + (1 - XG_WEIGHT) * el.get("goals_scored", 0))
-    a["xa"] += (XG_WEIGHT * f(el.get("expected_assists"))
-                + (1 - XG_WEIGHT) * el.get("assists", 0))
+    goals, assists = _returns(el, ctx.pos(el))
+    a["xg"] += goals
+    a["xa"] += assists
     a["bonus"] += el.get("bonus", 0)
     a["dc"] += el.get("defensive_contribution", 0)
     a["bps"] += analysis.other_bps_per90(el, ctx, mins) * mins / 90.0
-    # FPL's own bootstrap per-90 xGI, folded through the same
-    # rate-accumulation-then-per90 pattern as the lines above so it can be
-    # minutes-weighted and price-fitted exactly like every other rate here
-    # (L7 - player_case_factors shrinks this rather than using it raw).
-    a["xgi"] += f(el.get("expected_goal_involvements_per_90")) * mins / 90.0
     a["saves"] += el.get("saves", 0)
 
 
@@ -96,12 +105,12 @@ def _rates(a):
     m = a["min"] or 1.0
     return {"xg90": per90(a["xg"], m), "xa90": per90(a["xa"], m),
             "bonus90": per90(a["bonus"], m), "dc90": per90(a["dc"], m),
-            "bps90": per90(a["bps"], m), "xgi90": per90(a["xgi"], m),
+            "bps90": per90(a["bps"], m),
             "saves90": per90(a["saves"], m),
             "minutes": a["min"]}
 
 
-RATE_KEYS = ("xg90", "xa90", "bonus90", "dc90", "bps90", "xgi90", "saves90")
+RATE_KEYS = ("xg90", "xa90", "bonus90", "dc90", "bps90", "saves90")
 
 
 def _fit_on_price(samples, key):
@@ -157,8 +166,16 @@ def positional_priors(ctx):
     return priors
 
 
+def priors_for(ctx):
+    """positional_priors, worked out once per loaded context."""
+    cached = getattr(ctx, "_positional_priors", None)
+    if cached is None:
+        cached = ctx._positional_priors = positional_priors(ctx)
+    return cached
+
+
 DEFAULT_PRIOR = {"xg90": 0.1, "xa90": 0.1, "bonus90": 0.25, "dc90": 4.0,
-                 "bps90": 12.0, "xgi90": 0.2, "saves90": 3.0}
+                 "bps90": 12.0, "saves90": 3.0}
 
 
 def _prior_for(el, pos, priors):
@@ -175,163 +192,104 @@ def _prior_for(el, pos, priors):
     return out
 
 
-def _shrink(rate, minutes, prior):
+def _shrink(rate, minutes, prior, weight=PRIOR_MINUTES):
     """Pull a rate toward the positional average in proportion to how little
     football it is based on."""
-    return (rate * minutes + prior * PRIOR_MINUTES) / (minutes + PRIOR_MINUTES)
+    return (rate * minutes + prior * weight) / (minutes + weight)
 
 
 def candidate_score(el, ctx, proj, gw, market, baselines, priors=None,
-                    league_avg=1.45, p_start=None):
-    """Expected points for any player, from the bootstrap payload alone.
+                    league_avg=1.45):
+    """Expected points for any player in one gameweek - the page's only
+    scorer, for the squad and for everyone else.
 
-    Mirrors analysis.expected_points, but `appearances` and the defensive
-    threshold hit-rate normally come from match history. Starts stand in for
-    appearances, and the hit rate is approximated from the season rate against
-    the threshold - crude, but it only moves defenders and holding midfielders
-    a fraction of a point.
-
-    `p_start` overrides the start probability, for a week the predicted
-    line-up does not describe (see planner.start_chances)."""
+    Rates come from the bootstrap payload, so no player costs a request;
+    minutes come from playing_time. None when there is no single fixture to
+    score."""
     pos = ctx.pos(el)
-    club = ctx.team_name(el["team"])
     fixture, mk = ctx.scoring_fixture(el, proj, gw, market)
     if not fixture and not mk:
         return None
 
     minutes_played = el.get("minutes", 0)
-    starts = el.get("starts", 0) or 0
-    pred = ctx.is_predicted(el)
-    overridden = p_start is not None
-    if overridden:
-        avg_start_minutes = min(90.0, minutes_played / starts) if starts else 75.0
-    elif pred is True:
-        p_start, avg_start_minutes = 0.92, 90.0
-    elif pred is False:
-        p_start, avg_start_minutes = 0.10, 75.0
-    elif starts:
-        p_start, avg_start_minutes = 0.75, min(90.0, minutes_played / max(1, starts))
-    else:
-        p_start, avg_start_minutes = 0.5, 75.0
-
-    # A predicted-lineup feed naming a man who has not kicked a ball this
-    # season is a weaker claim than the same feed naming a regular, but the
-    # branch above treats them identically - which is how a zero-minute
-    # player came to be scored as a nailed-on starter carrying league-average
-    # rates, and outranked a fit player mid-hot-streak. Temper the start
-    # probability toward a coin flip until there is some football to back
-    # the billing up.
-    #
-    # Only a billing to start is tempered. A man the feed leaves out who has
-    # barely played is not "no evidence" - the missing minutes agree with
-    # the feed - and pulling him up toward a coin flip scored a reserve
-    # keeper with no minutes at all as a half-time starter, which made
-    # every non-playing enabler look worth keeping on a Bench Boost.
-    if minutes_played < EVIDENCE_MINUTES and pred is not False and not overridden:
-        evidence = minutes_played / EVIDENCE_MINUTES
-        p_start = p_start * evidence + 0.5 * (1 - evidence)
-
-    # Branch-wise, not a hard 60-minute cliff on the mixture's mean: p60 is
-    # the probability of reaching the clean-sheet/bonus threshold, p_cameo
-    # the probability of a late run-out when he does not start.
-    cameo_prob = (
-        analysis.CAMEO_PROB_DOUBT if pred is True else analysis.CAMEO_PROB_ROTATION
-    )
-    p_cameo = (1 - p_start) * cameo_prob
-    p60 = p_start * (1.0 if avg_start_minutes >= 60 else avg_start_minutes / 60.0)
-    minutes = p_start * avg_start_minutes + p_cameo * 8.0
-    share = minutes / 90.0
+    time = playing_time.estimate(el, ctx, gw)
+    share = time.minutes / 90.0
+    per_start = time.start_minutes / 90.0
 
     baseline = (baselines or {}).get(el["team"], league_avg)
     # `market` only ever prices the imminent round - trusting it for a gw
     # it doesn't actually describe would silently repeat that round's line
     # for every later gameweek. Same guard analysis.expected_points uses.
     mk_matches = bool(mk and fixture and mk.get("opp") == fixture.get("opp"))
-    if mk_matches:
-        team_xg = mk["xg"]
-    elif fixture:
-        team_xg = float(fixture.get("g") or league_avg)
-    elif mk:
-        team_xg = mk["xg"]
+    if mk_matches or not fixture:
+        team_xg, source = mk["xg"], "market"
     else:
-        team_xg = league_avg
+        team_xg, source = float(fixture.get("g") or league_avg), "model"
     # Clamped tighter than the 0.5-2.0 this used to allow. That range let one
     # kind fixture move a player's score fourfold end to end, which swamped
     # every difference in the players themselves - a bench forward at home to
     # the worst side in the league outscored a proven starter away at a good
     # one. A fixture should tilt a decision, not decide it.
     mult = max(0.7, min(1.45, team_xg / baseline)) if baseline else 1.0
-    if mk_matches:
+    # The opponent's own attack is for the goals-conceded penalty and saves.
+    if source == "market":
         cs_prob = mk["cs"] / 100.0
-    elif fixture:
-        cs_prob = float(fixture.get("cs") or 0) / 100.0
-    elif mk:
-        cs_prob = mk["cs"] / 100.0
-    else:
-        cs_prob = 0.0
-
-    # Opponent's own attack, for the goals-conceded penalty and saves.
-    if mk_matches:
         opp_xg = max(0.15, mk["total"] - team_xg)
-    elif fixture:
+    else:
+        cs_prob = float(fixture.get("cs") or 0) / 100.0
         opp_row = proj.get((fixture.get("opp"), gw))
         opp_xg = (float(opp_row["g"]) if opp_row and opp_row.get("g") is not None
-                 else league_avg)
-    elif mk:
-        opp_xg = max(0.15, mk["total"] - team_xg)
-    else:
-        opp_xg = league_avg
+                  else league_avg)
 
-    prior = _prior_for(el, pos, priors)
-    # Expected goals carry most of the weight, real ones the rest - a player
-    # who keeps converting is telling you something xG alone will not.
-    eff_xg = (XG_WEIGHT * f(el.get("expected_goals"))
-              + (1 - XG_WEIGHT) * el.get("goals_scored", 0))
-    eff_xa = (XG_WEIGHT * f(el.get("expected_assists"))
-              + (1 - XG_WEIGHT) * el.get("assists", 0))
-    xg90 = _shrink(per90(eff_xg, minutes_played), minutes_played, prior["xg90"])
-    xa90 = _shrink(per90(eff_xa, minutes_played), minutes_played, prior["xa90"])
-    other_bps90 = _shrink(analysis.other_bps_per90(el, ctx, minutes_played),
-                          minutes_played, prior["bps90"])
+    prior = _prior_for(el, pos, priors or priors_for(ctx))
+    season_goals, season_assists = _returns(el, pos)
 
-    goals = xg90 * share * mult * analysis.GOAL_POINTS.get(pos, 4)
-    assists = xa90 * share * mult * analysis.ASSIST_POINTS
-    defence = p60 * cs_prob * analysis.CS_POINTS.get(pos, 0)
-    appearance = p_start * 2.0 + p_cameo * 1.0
+    def rate(total, key, weight=PRIOR_MINUTES):
+        return _shrink(per90(total, minutes_played), minutes_played, prior[key], weight)
 
+    xg90, xa90 = rate(season_goals, "xg90") * mult, rate(season_assists, "xa90") * mult
+    goals = xg90 * share * analysis.GOAL_POINTS.get(pos, 4)
+    assists = xa90 * share * analysis.ASSIST_POINTS
+    defence = time.p60 * cs_prob * analysis.CS_POINTS.get(pos, 0)
+    appearance = time.start + time.p60 + time.cameo
+
+    # Defensive contributions and bonus are won or lost in single matches, so
+    # both are worked out for a match he starts and then weighted by the
+    # chance that he does.
     threshold = analysis.DEFCON_THRESHOLD.get(pos)
     defcon = 0.0
     if threshold and minutes_played:
-        rate = _shrink(per90(el.get("defensive_contribution", 0), minutes_played),
-                       minutes_played, prior["dc90"])
-        # A rate at the threshold does not mean he clears it every week; this
-        # curve is a stand-in for the real hit rate, deliberately conservative.
-        defcon = min(1.0, max(0.0, (rate / threshold) ** 2)) * analysis.DEFCON_POINTS * share
-    bonus = analysis.expected_bonus(pos, share, goals / max(1e-9, analysis.GOAL_POINTS.get(pos, 4)),
-                                    assists / analysis.ASSIST_POINTS, cs_prob,
-                                    other_bps90, p60)
+        actions = rate(el.get("defensive_contribution", 0), "dc90", DEFCON_PRIOR_MINUTES)
+        defcon = (time.start * analysis.DEFCON_POINTS
+                  * analysis.defcon_chance(actions * per_start, threshold))
+    other_bps90 = _shrink(analysis.other_bps_per90(el, ctx, minutes_played),
+                          minutes_played, prior["bps90"])
+    bonus = time.start * analysis.expected_bonus(
+        pos, xg90 * per_start, xa90 * per_start, cs_prob, other_bps90 * per_start)
 
-    # Four scoring events the parts above never touch (L6): goals conceded,
-    # saves, cards. saves90 is shrunk toward the positional prior like the
-    # other bootstrap rates above; yellow cards are not, since the base rate
-    # is already low enough that shrinkage would mostly just erase it.
-    gc = -analysis.expected_gc_penalty(opp_xg) * p60 if pos in analysis.GC_PENALTY_POS else 0.0
-    saves90 = _shrink(per90(el.get("saves", 0), minutes_played), minutes_played, prior["saves90"])
-    save_mult = max(0.6, min(1.6, opp_xg / league_avg)) if league_avg else 1.0
-    saves_pts = (saves90 * share * save_mult) / analysis.SAVE_POINTS_PER if pos == "GKP" else 0.0
-    yellow90 = per90(el.get("yellow_cards", 0), minutes_played)
-    cards = yellow90 * share * analysis.YELLOW_CARD_POINTS
+    gc = (-analysis.expected_gc_penalty(opp_xg) * time.p60
+          if pos in analysis.GC_PENALTY_POS else 0.0)
+    saves = 0.0
+    if pos == "GKP":
+        save_mult = max(0.6, min(1.6, opp_xg / league_avg))
+        saves = (rate(el.get("saves", 0), "saves90") * share * save_mult
+                 / analysis.SAVE_POINTS_PER * analysis.SAVES_ROUNDING)
+    # Not shrunk: the base rate is low enough that it would mostly be erased.
+    cards = (per90(el.get("yellow_cards", 0), minutes_played) * share
+             * analysis.YELLOW_CARD_POINTS)
 
     return {
-        "total": goals + assists + defence + appearance + defcon + bonus + gc + saves_pts + cards,
+        "total": goals + assists + defence + appearance + defcon + bonus + gc + saves + cards,
         "goals": goals, "assists": assists, "defence": defence,
         "appearance": appearance, "defcon": defcon, "bonus": bonus,
-        "gc": gc, "saves": saves_pts, "cards": cards,
+        "gc": gc, "saves": saves, "cards": cards,
         "cs": cs_prob * 100,
+        "minutes": time.minutes,
         "opponent": fixture.get("opp") if fixture else mk["opp"],
         "home": (fixture.get("ven") or "H").upper() == "H" if fixture else mk["home"],
         "priced": bool(mk),
         "team_xg": team_xg,
+        "fixture_mult": team_xg / baseline if baseline else 1.0,
     }
 
 
@@ -359,94 +317,27 @@ def windowed_candidate_score(el, ctx, proj, market, baselines, priors,
 # one player over two different spans.
 TRANSFER_HORIZON_WEEKS = 8
 
-# These add a flat nudge on top of the windowed points total rather than
-# replacing it - the points model stays the dominant term, per-90 rates and
-# fixtures already run through it. Neither weight is a fitted or validated
-# calibration; there is no season of transfer outcomes yet to fit one
-# against, so both are kept deliberately small: enough that a genuine hot
-# streak or a strong underlying rate the model has shrunk hard can tip a
-# close call, never enough to override what the points total says outright.
-#
-# Flat, not scaled by the window length - form is already points-per-match,
-# so multiplying it by every week in an 8-week window (an early version of
-# this did) treats one hot recent match as if it were guaranteed to repeat
-# for two months, which turned a single big early-season haul into a
-# 40-point swing. A flat weight instead says "this recent form is worth
-# about half a match's evidence", however long the window being ranked is.
-FORM_CASE_WEIGHT = 0.5      # extra points/match of recent form, flat
-EXPECTED_CASE_WEIGHT = 3.0  # extra points per shrunk xGI/90 above the prior
-
-# A cap on the xGI nudge itself (EXPECTED_CASE_WEIGHT * factors["expected"]),
-# in points. Unshrunk raw xGI/90 used to feed this directly, so a 63-minute
-# cameo with one big chance could carry a bigger nudge than MIN_CASE_GAIN by
-# itself, bypassing every shrinkage candidate_score applies elsewhere (L7).
-# Shrinking the rate (below) makes that far less likely on its own; this
-# cap is the hard backstop for whatever gets through anyway.
-MAX_EXPECTED_NUDGE = 2.0
-
-# A meaningful gain in case_score, scaled to the horizon it's summed over -
-# the single-gameweek thresholds this replaced (0.15, 0.05) were tuned to a
-# one-week number and would pass almost everything once the total is
-# summed across TRANSFER_HORIZON_WEEKS weeks instead.
-MIN_CASE_GAIN = 0.15 * TRANSFER_HORIZON_WEEKS
-
-
-def player_case_factors(el, ctx, priors=None):
-    """Two signals a transfer decision should weigh beyond one gameweek's
-    fixture-adjusted points, both already sitting in the bootstrap payload
-    so neither costs an extra request per candidate.
-
-    `form` is FPL's own recent-points-per-match average - a different
-    read from the season-long, price-shrunk rate candidate_score uses
-    internally, since a player heating up or cooling off shows here before
-    enough matches exist to move his season rate much.
-
-    `expected` is the player's own xGI/90, shrunk toward his position-at-
-    his-price prior exactly like every rate candidate_score uses (L7) - it
-    used to be raw and therefore unshrunk, so a single big chance in a
-    63-minute cameo could out-nudge MIN_CASE_GAIN on its own, bypassing
-    every bit of shrinkage applied elsewhere. It also used to be xGI net of
-    expected goals conceded for a defender or keeper; xGC/90 sits in a
-    narrow band for every defender in the game, so that term acted as a
-    flat penalty on the position rather than a signal that separated
-    players within it, and it double-counted a clean-sheet probability the
-    points total already prices in. Dropped; `expected` is now the shrunk
-    xGI/90 for every position alike."""
-    pos = ctx.pos(el)
-    form = f(el.get("form"))
-    xgi90 = f(el.get("expected_goal_involvements_per_90"))
-    prior_xgi90 = _prior_for(el, pos, priors)["xgi90"]
-    expected = _shrink(xgi90, el.get("minutes", 0) or 0, prior_xgi90)
-    return {"form": form, "expected": expected}
+# How much better a signing has to project over the window before a swap is
+# worth showing. Measured, not guessed: across 15,000 swaps over two seasons,
+# those projected to gain under four points gained nothing and lost as often
+# as they won. This was 1.2, which is where the sideways moves came from.
+MIN_CASE_GAIN = 0.5 * TRANSFER_HORIZON_WEEKS
 
 
 def case_score(el, ctx, proj, gw, market, baselines, priors=None,
                weeks=TRANSFER_HORIZON_WEEKS):
     """A transfer candidate's score for one decision: points summed across
-    the next few gameweeks rather than one, nudged by recent form and each
-    player's own underlying numbers rather than fixture-adjusted points
-    alone.
+    the next few gameweeks rather than one.
 
-    Shaped exactly like candidate_score's return value - opponent, home and
-    cs still come from the coming fixture specifically, since "who do they
-    play next" stays useful context even though the total behind it now
-    looks further ahead. Every existing caller reading s["total"],
-    s["opponent"] or s["home"] keeps working unchanged; only what "total"
-    means gets richer, which is the same principle by which
-    windowed_candidate_score already extends candidate_score."""
-    priors = priors or positional_priors(ctx)
+    Shaped like candidate_score's return value, with opponent, home and cs
+    from the coming fixture. Recent form and raw xGI used to be added on top;
+    neither predicts anything the projection does not already have."""
     here = candidate_score(el, ctx, proj, gw, market, baselines, priors)
     if not here:
         return None
-    windowed_total, _ = windowed_candidate_score(
+    total, _ = windowed_candidate_score(
         el, ctx, proj, market, baselines, priors, gw, weeks)
-    factors = player_case_factors(el, ctx, priors)
-    expected_nudge = max(-MAX_EXPECTED_NUDGE, min(
-        MAX_EXPECTED_NUDGE, EXPECTED_CASE_WEIGHT * factors["expected"]))
-    case_total = (windowed_total
-                  + FORM_CASE_WEIGHT * factors["form"]
-                  + expected_nudge)
-    return {**here, "total": case_total, "next_gw_total": here["total"], **factors}
+    return {**here, "total": total, "next_gw_total": here["total"]}
 
 
 def _eligible(el, ctx):
@@ -472,8 +363,7 @@ def league_scores(ctx, proj, gw, market, baselines, priors=None, always=()):
     players with the richer history-backed model and everyone else with
     this one would be comparing two different yardsticks and calling the
     difference a recommendation. Scored with case_score, not
-    candidate_score directly - a few weeks and each player's own numbers,
-    not one gameweek of fixture-adjusted points alone.
+    candidate_score directly - a few weeks, not one.
 
     `always` is a set of ids scored whatever `_eligible` says. Eligibility is
     a rule about who is worth *signing*; applying it to a squad you already
@@ -812,6 +702,10 @@ def kneejerk(ctx, squad_reports, scores, bank=0.0, sell_values=None):
     }
 
 
+# How many pairs are handed over for re-ranking.
+PAIR_POOL = 300
+
+
 def pair_suggestions(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
                      shortlist=30, limit=4, elite=None, hit_cost=4, sell_values=None):
     """Two out, two in - the moves a single transfer cannot reach.
@@ -836,6 +730,10 @@ def pair_suggestions(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
     shortlist of his best affordable replacements, and only those are paired.
     A full search over six hundred players squared is millions of combinations
     for no better answer.
+
+    `limit=None` returns every distinct choice, best first, for a caller that
+    re-ranks them (planner.reprice_deck): per two players sold, the best pair
+    for each signing rather than only the best pair, which hid a tie.
     """
     squad_ids = {r.element["id"] for r in squad_reports}
     club_counts = {}
@@ -902,7 +800,7 @@ def pair_suggestions(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
     reports_by_id = {r.element["id"]: r for r in squad_reports}
     ids = [r.element["id"] for r in squad_reports if r.element["id"] in shortlists]
 
-    pairings = []
+    found = []
     for i, a_id in enumerate(ids):
         for b_id in ids[i + 1:]:
             ra, rb = reports_by_id[a_id], reports_by_id[b_id]
@@ -913,7 +811,7 @@ def pair_suggestions(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
             freed[ra.element["team"]] -= 1
             freed[rb.element["team"]] -= 1
 
-            best = None
+            best = {}
             for oa in shortlists[a_id]:
                 for ob in shortlists[b_id]:
                     if oa["el"]["id"] == ob["el"]["id"]:
@@ -935,32 +833,45 @@ def pair_suggestions(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
                         continue
                     raw_gain = oa["raw_gain"] + ob["raw_gain"]
                     gain = after_value - base_xi_value + BENCH_AUTOSUB_ALLOWANCE * raw_gain
-                    if best is None or gain > best["gain"]:
-                        best = {"gain": gain, "a": oa, "b": ob}
-            if not best:
-                continue
-            spend = best["a"]["price"] + best["b"]["price"] - sale_price(ra, sell_values) - sale_price(rb, sell_values)
-            pairings.append({
-                "legs": [
-                    {"out": ra, "out_score": here[a_id], "in": best["a"]["el"],
-                     "in_score": best["a"]["score"], "gain": best["a"]["gain"],
-                     "price": best["a"]["price"],
-                     "spend": best["a"]["price"] - sale_price(ra, sell_values),
-                     "elite": elite_by_id.get(best["a"]["el"]["id"])},
-                    {"out": rb, "out_score": here[b_id], "in": best["b"]["el"],
-                     "in_score": best["b"]["score"], "gain": best["b"]["gain"],
-                     "price": best["b"]["price"],
-                     "spend": best["b"]["price"] - sale_price(rb, sell_values),
-                     "elite": elite_by_id.get(best["b"]["el"]["id"])},
-                ],
-                "gain": best["gain"],
-                "spend": spend,
-                "bank_after": bank - spend,
-                "after_hit": best["gain"] - hit_cost,
-            })
+                    # Two transfers, so twice the bar of one.
+                    if gain <= 2 * MIN_CASE_GAIN:
+                        continue
+                    for signing in (oa["el"]["id"], ob["el"]["id"]):
+                        if signing not in best or gain > best[signing]["gain"]:
+                            best[signing] = {"gain": gain, "a": oa, "b": ob}
+            found.extend((ra, rb, b) for b in
+                         {(b["a"]["el"]["id"], b["b"]["el"]["id"]): b
+                          for b in best.values()}.values())
 
-    pairings.sort(key=lambda p: -p["gain"])
+    found.sort(key=lambda f: -f[2]["gain"])
+    pairings = []
+    for ra, rb, best in found[:PAIR_POOL]:
+        a_id, b_id = ra.element["id"], rb.element["id"]
+        spend = best["a"]["price"] + best["b"]["price"] - sale_price(ra, sell_values) - sale_price(rb, sell_values)
+        pairings.append({
+            "legs": [
+                {"out": ra, "out_score": here[a_id], "in": best["a"]["el"],
+                 "in_score": best["a"]["score"], "gain": best["a"]["gain"],
+                 "price": best["a"]["price"],
+                 "spend": best["a"]["price"] - sale_price(ra, sell_values),
+                 "elite": elite_by_id.get(best["a"]["el"]["id"])},
+                {"out": rb, "out_score": here[b_id], "in": best["b"]["el"],
+                 "in_score": best["b"]["score"], "gain": best["b"]["gain"],
+                 "price": best["b"]["price"],
+                 "spend": best["b"]["price"] - sale_price(rb, sell_values),
+                 "elite": elite_by_id.get(best["b"]["el"]["id"])},
+            ],
+            "gain": best["gain"],
+            "spend": spend,
+            "bank_after": bank - spend,
+            "after_hit": best["gain"] - hit_cost,
+        })
 
+    return pairings if limit is None else distinct_pairs(pairings, limit)
+
+
+def distinct_pairs(pairings, limit):
+    """The first `limit` pairs that share no player with one before them."""
     # One appearance per outgoing player across the whole list, so four
     # pairings read as four decisions rather than four ways of selling Konsa.
     # Incoming players are held distinct across the whole list for the same
@@ -985,9 +896,7 @@ def suggest(ctx, squad_reports, proj, gw, market, baselines, bank=0.0,
             full_squad=None):
     """Swaps worth a look: one out, one in, same position, affordable.
 
-    Ranked on the gain in case_score, not one gameweek of raw projected
-    points - see case_score for what that adds (a few weeks' points and
-    each player's own form and underlying numbers) and why.
+    Ranked on the gain in case_score, a few weeks' points rather than one.
 
     `xi_based` scores a swap by what it does to the squad's best-XI
     projection rather than the raw difference between the two players' own

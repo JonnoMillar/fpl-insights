@@ -38,6 +38,7 @@ import next_action
 import next_squad
 import planner
 import playerprofile
+import playing_time
 import scout
 import season
 import ticker
@@ -496,7 +497,7 @@ def render(d, standalone=True):
     {hero_html}
     <section class="card squad-pitch">
       <div class="team-sheet-head"><div class="card-head"><h2>Starting XI{components.info_btn()}</h2>
-        <span class="sub" hidden>Pitch xP uses match histories; the transfer plan uses its season-based scorer.</span>
+        <span class="sub" hidden>xP weighs recent minutes, predicted line-ups, underlying numbers and the fixture. The same model scores every player on the page.</span>
       </div>
       <div class="pkview tabbar" role="tablist" aria-label="Pitch view">
         <button class="pkbtn" role="tab" aria-selected="true" data-view="pk">Next gameweek</button>
@@ -665,10 +666,9 @@ def projections_export(ctx, proj, gw, market, baselines, eps_by_id):
     picks on this model instead of points per game. Fetching the deployed
     file keeps each repo free of the other's code.
 
-    The owned squad carries the same history-backed number the pitch shows
-    (eps_by_id); everyone else gets the bootstrap-only candidate_score, the
-    same split the transfer cards use. One gameweek only: "who should start
-    this week" is the question, and case_score's windowed total is not it.
+    The owned squad reuses the numbers the pitch shows (eps_by_id); everyone
+    else gets the same scorer here. One gameweek only: "who should start this
+    week" is the question, and case_score's windowed total is not it.
     """
     priors = transfers.positional_priors(ctx)
     out = {}
@@ -794,14 +794,15 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
                 "Fixture projections unavailable; advice withheld")
     baselines = analysis.team_attack_baselines(ctx)
     # One event_live call per gameweek so far, shared across every position -
-    # see scout.season_live. Fails soft like the other optional sections
-    # (odds, elite) rather than taking the whole page down with it. xp uses
-    # transfers.candidate_score, the same bootstrap-only scorer chips.py
-    # uses for market-wide candidate pools (see shared-scorer-architecture
-    # memory) - priors computed once here, never inside the per-position loop.
-    scout_priors = transfers.positional_priors(ctx)
+    # see scout.season_live. It also feeds every projection on the page: the
+    # scorer reads who has been playing from ctx.match_log, so this comes
+    # before anything is scored. Fails soft like the other optional sections
+    # (odds, elite): without it the scorer falls back to season totals.
+    scout_priors = transfers.priors_for(ctx)
     try:
         scout_live = scout.season_live(ctx, ctx.current_event() or 1, ttl=ttl)
+        ctx.match_log = playing_time.match_log(
+            ctx, scout_live, playing_time.record_absences(ctx))
         if any(m.get("multipleFixtures") for matches in scout_live.values() for m in matches):
             fplapi.note("Scout defensive hit rates", False,
                         "Double-fixture weeks excluded; season totals still include them")
@@ -908,19 +909,8 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
 
     pairings = transfers.pair_suggestions(
         ctx, xi + bench, proj, next_gw, market, baselines,
-        bank=bank, limit=4, elite=elite_res, hit_cost=pair_hit, sell_values=sell_values,
+        bank=bank, limit=None, elite=elite_res, hit_cost=pair_hit, sell_values=sell_values,
     ) if moves_available else []
-    for pr in pairings:
-        for leg in pr["legs"]:
-            el = leg["in"]
-            leg["out_photo"] = photos.get(leg["out"].element["id"])
-            leg["in_photo"] = fplapi.photo_data_uri(el, big=True)
-            leg["out_shirt"] = shirts.get(
-                (leg["out"].element["team"], leg["out"].pos == "GKP"))
-            leg["in_shirt"] = shirts.get((el["team"], ctx.pos(el) == "GKP"))
-            leg["figs"] = (player_figures(ctx, leg["out"].element, next_gw, proj, market),
-                           player_figures(ctx, el, next_gw, proj, market))
-
     my_row = next((r for r in rows if r["entry"] == entry_id), None)
     my_name = my_row["entry_name"] if my_row else None
     my_xgi = analysis.squad_underlying(picks, ctx)["xgi"]
@@ -1013,6 +1003,7 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
         already_shown = any(
             {primary.element["id"], second.element["id"]}
             == {leg["out"].element["id"] for leg in p["legs"]}
+            and target_el["id"] in {leg["in"]["id"] for leg in p["legs"]}
             for p in pairings
         )
         if not already_shown:
@@ -1070,10 +1061,25 @@ def build(entry_id, league_id, ttl=fplapi.DEFAULT_TTL, gw=None, limit=25,
                               if r.name == top["player"] and r.team == top["team"]), None)
         plan = planner.build(ctx, xi + bench, proj, market, baselines, next_gw, bank,
                              sell_values, free_ts, used if chips_verified else None,
-                             captain_first=cap_first, live=scout_live,
-                             compare=({"wildcard": {p["id"] for p in wc["ideal_xi"] + wc["ideal_bench"]},
-                                       "now": {r.element["id"] for r in xi + bench}}
-                                      if wc and wc.get("ideal_xi") else None))
+                             captain_first=cap_first,
+                             compare={**planner.deck_squads((r.element["id"] for r in xi + bench),
+                                                            swaps, pairings),
+                                      **({"wildcard": {p["id"] for p in wc["ideal_xi"] + wc["ideal_bench"]}}
+                                         if wc and wc.get("ideal_xi") else {})})
+        if plan:
+            swaps, pairings = planner.reprice_deck(plan, swaps, pairings, pair_hit or 0, bank)
+        else:
+            pairings = transfers.distinct_pairs(pairings, 4)
+        for pr in (p for p in pairings if not p.get("tag")):
+            for leg in pr["legs"]:
+                el = leg["in"]
+                leg["out_photo"] = photos.get(leg["out"].element["id"])
+                leg["in_photo"] = fplapi.photo_data_uri(el, big=True)
+                leg["out_shirt"] = shirts.get(
+                    (leg["out"].element["team"], leg["out"].pos == "GKP"))
+                leg["in_shirt"] = shirts.get((el["team"], ctx.pos(el) == "GKP"))
+                leg["figs"] = (player_figures(ctx, leg["out"].element, next_gw, proj, market),
+                               player_figures(ctx, el, next_gw, proj, market))
         # Portraits for the plan's move cards: the owned side is already
         # loaded, the signings are a few requests, once each.
         for week in plan["weeks"] if plan else ():

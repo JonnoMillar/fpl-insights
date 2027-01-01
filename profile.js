@@ -241,11 +241,7 @@
             '%"></s></i><b class="tnum">' + signed(r[1], 2) + '</b></li>';
         }).join('');
       h.push('<div class="subhead pf-xphead"><span class="lab">xP v ' + esc(p.x.o) + ' (' + (p.x.h ? 'H' : 'A') +
-        ') · <b class="tnum">' + p.x.t.toFixed(2) + '</b></span>' +
-        '<button class="infobtn" type="button" aria-label="More information" aria-expanded="false">' +
-        ico('information') + '</button><p class="note" hidden>' +
-        (p.x.m === 'history' ? 'Match-history model, as on the Squad pitch.'
-          : 'Season model, as in the Scout table.') + '</p></div><ul class="pf-parts">' + rows + '</ul>');
+        ') · <b class="tnum">' + p.x.t.toFixed(2) + '</b></span></div><ul class="pf-parts">' + rows + '</ul>');
     }
     return '<details class="pf-more"><summary>' + ico('expand') + 'Extended stats</summary>' +
       h.join('') + '</details>';

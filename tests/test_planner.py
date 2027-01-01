@@ -8,6 +8,7 @@ boosting a bench whose keeper never plays.
 
 import re
 import unittest
+from types import SimpleNamespace
 
 import planner
 
@@ -251,36 +252,44 @@ class UrgentIdsTests(unittest.TestCase):
         self.assertEqual(got, {1, 4})
 
 
-class StartChanceTests(unittest.TestCase):
-    class Ctx:
-        def __init__(self, pred):
-            self.pred = pred
+def swap(o, i, spend=0.0):
+    return {"out": SimpleNamespace(element={"id": o}), "in": {"id": i}, "gain": 99.0,
+            "spend": spend}
 
-        def is_predicted(self, el):
-            return self.pred
 
-    def chances(self, statuses, pred, n=5):
-        live = {1: [{"status": {"S": "started", "s": "subbedOn", "-": "unplayed"}[c]}
-                    for c in statuses]}
-        return planner.start_chances({"id": 1}, self.Ctx(pred), live, n)
+class DeckPriceTests(unittest.TestCase):
+    def options(self, pairs, totals, plan_signs=(), bank=0.0):
+        plan = {"compare": {"now": 400.0, **totals},
+                "weeks": [{"moves": [{"out": 1, "in": i} for i in plan_signs]}]}
+        return [[leg["in"]["id"] for leg in p["legs"]]
+                for p in planner.reprice_deck(plan, [], pairs, bank=bank)[1]]
 
-    def test_dropped_starter_drifts_back_toward_his_season_role(self):
-        # Gvardiol: five starts, two sub appearances, predicted benched.
-        got = self.chances("SSSSSss", False)
-        self.assertIsNone(got[0])                  # the line-up feed decides
-        self.assertLess(got[1], 0.25)              # his role now
-        self.assertTrue(all(a < b for a, b in zip(got[1:], got[2:])))
-        self.assertLess(got[-1], 5 / 8)            # never past his season rate
+    def test_a_pair_is_not_one_good_move_carrying_a_weak_one(self):
+        pair = [{"legs": [swap(3, 100), swap(4, 101)]}]
+        totals = {("pair", 0): 409.0, ("leg", 3, 100): 406.9, ("leg", 4, 101): 402.1}
+        self.assertEqual(self.options(pair, totals), [])
+        # Out of reach on its own, the good move needs the weak one's money.
+        funded = [{"legs": [swap(3, 100, spend=1.5), swap(4, 101, spend=-0.5)]}]
+        self.assertEqual(self.options(funded, totals, bank=1.0), [[100, 101]])
 
-    def test_unknown_line_up_uses_the_role_from_week_one(self):
-        got = self.chances("SSSSSss", None)
-        self.assertAlmostEqual(got[0], 1 / 3)        # one start in his last three
+    def test_the_plans_signings_are_not_offered_again_as_an_alternative(self):
+        pairs = [{"legs": [swap(3, 100), swap(4, 101)]}, {"legs": [swap(3, 102), swap(4, 103)]}]
+        totals = {("pair", 0): 412.0, ("pair", 1): 411.0}
+        self.assertEqual(self.options(pairs, totals), [[100, 101]])
+        self.assertEqual(self.options(pairs, totals, plan_signs=[100]), [[102, 103]])
 
-    def test_nailed_starter_stays_nailed(self):
-        self.assertEqual(self.chances("SSSSSSS", True)[1:], [planner.ROLE_BOUNDS[1]] * 4)
-
-    def test_no_history_leaves_the_scorer_alone(self):
-        self.assertEqual(planner.start_chances({"id": 1}, self.Ctx(True), {}, 3), [None] * 3)
+    def test_suggested_moves_are_priced_on_the_plans_scale(self):
+        swaps = [swap(3, 100), swap(4, 101)]
+        pairs = [{"legs": [swap(3, 100), swap(4, 101)]},
+                 {"legs": [swap(5, 102), swap(6, 103)], "tag": "knee-jerk"}]
+        squads = planner.deck_squads(range(1, 16), swaps, pairs)
+        self.assertEqual(squads["pair", 0], frozenset(range(1, 16)) - {3, 4} | {100, 101})
+        plan = {"compare": {"now": 400.0, ("swap", 0): 403.0, ("swap", 1): 406.0,
+                            ("pair", 0): 409.0, ("pair", 1): 398.0}}
+        singles, both = planner.reprice_deck(plan, swaps, pairs, 4)
+        # Three points is below the bar; six is not.
+        self.assertEqual([(s["in"]["id"], s["gain"]) for s in singles], [(101, 6.0)])
+        self.assertEqual([(p["gain"], p["after_hit"]) for p in both], [(9.0, 5.0), (-2.0, -6.0)])
 
 
 class BenchBoostTests(unittest.TestCase):
@@ -333,6 +342,23 @@ class BenchBoostTests(unittest.TestCase):
         values[7][0] = 3.1
         _p, _best, plan = run(rows, values, chips=chips)
         self.assertFalse(any(w["chip"] for w in plan["weeks"]))
+
+    def test_boost_waits_for_a_double_gameweek(self):
+        # A clearly better week now still loses to the double gameweeks the
+        # fixture list cannot show yet, and wins once those are past.
+        rows, values = squad()
+        chips = self.long(rows, values)
+        values[2][0] = 4.0  # the reserve keeper plays this week
+        _p, _best, plan = run(rows, values, chips=[{**chips[0], "hold": 8.0, "hold_until": H + 2}])
+        self.assertFalse(any(w["chip"] for w in plan["weeks"]))
+        self.assertTrue(plan["held_chips"][0]["for_double"])
+        _p, _best, plan = run(rows, values, chips=[{**chips[0], "hold": 8.0, "hold_until": -1}])
+        self.assertEqual(plan["weeks"][0]["chip"], "bboost")
+
+    def test_only_second_half_chips_wait_for_a_double(self):
+        chips = planner.chip_instances(19, {}, 12)
+        self.assertEqual([("hold" in c, c["first"]) for c in chips if c["key"] == "bboost"],
+                         [(False, 0), (True, 1)])
 
     def test_chip_held_past_the_plan_is_reported(self):
         rows, values = squad()

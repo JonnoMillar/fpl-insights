@@ -94,13 +94,13 @@ def _matches(ms):
     return out
 
 
-def _xp(score, model):
-    """One week's expected points with its parts, from either scorer."""
+def _xp(score):
+    """One week's expected points with its parts."""
     if not score:
         return None
     return {"t": _r(score["total"]), "o": score.get("opponent"), "h": int(bool(score.get("home"))),
             "cs": round(score.get("cs") or 0), "txg": _r(score.get("team_xg")) or None,
-            "parts": [_r(score.get(k)) for k in EP_PARTS], "m": model}
+            "parts": [_r(score.get(k)) for k in EP_PARTS]}
 
 
 def build(ctx, live, proj, next_gw, market, baselines, priors, badges, eps=None,
@@ -108,9 +108,8 @@ def build(ctx, live, proj, next_gw, market, baselines, priors, badges, eps=None,
     """Records for every player plus the shared tables the view reads.
 
     `eps` ({id: analysis.expected_points}) are the owned squad's and the
-    previewed signings' match-history scores, the same figures the pitch
-    shows; everyone else gets transfers.candidate_score, the figure the Scout
-    table shows. `reports` supply last season, which only match history has.
+    previewed signings' scores, already worked out for the pitch; everyone
+    else is scored here by the same model. `reports` supply last season, which only match history has.
     `pools` are the Scout pools, whose ids are always kept. `badges` are the
     small crests, shipped once each for the fixture and opponent cells."""
     eps, reports = eps or {}, reports or {}
@@ -155,10 +154,9 @@ def build(ctx, live, proj, next_gw, market, baselines, priors, badges, eps=None,
         rep = reports.get(pid) or analysis.PlayerReport(el, pos, ctx.team_name(el["team"]), [], [])
         flag, news = rep.availability
         if pid in eps:
-            xp = _xp(eps[pid], "history")
+            xp = _xp(eps[pid])
         elif next_gw and next_gw <= 38:
-            xp = _xp(transfers.candidate_score(el, ctx, proj, next_gw, market, baselines, priors),
-                     "season")
+            xp = _xp(transfers.candidate_score(el, ctx, proj, next_gw, market, baselines, priors))
         else:
             xp = None
         last = rep.last_season() if pid in reports else None

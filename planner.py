@@ -22,8 +22,8 @@ though it were made today. That answers the wrong question twice over:
 
 How the search works, kept deliberately simple:
 
-* Every player gets a projected score per gameweek from the same
-  bootstrap-only scorer the rest of the transfer advice uses.
+* Every player gets a projected score per gameweek from
+  transfers.candidate_score, the one scorer the whole page uses.
 * A gameweek's value is the best legal XI from the fifteen, plus the
   captain's second share, plus small weights on the bench in sub order
   (the chance each one comes on), or the whole bench on Bench Boost week.
@@ -58,6 +58,8 @@ FT_VALUE = 1.5       # a free transfer still banked at the end
 # move of many is flattered by that noise, so a move has to clear this to
 # be worth a transfer. Two points let a one-week haul (Neto, form 10 on
 # 0.38 xGI/90) look like a reason to move; three makes rolling the default.
+# Four, the bar for a move on its own card, cost 0.4 points a gameweek in
+# simulation: a free transfer is worth using on a smaller edge.
 TRANSFER_MARGIN = 3.0
 # A hit is taken only when it is urgent, and only this week, where the news
 # is known: a starter ruled out, or a signing who is clearly elite on the
@@ -72,6 +74,14 @@ MUST_HAVE_MAX_FDR = 3     # FPL difficulty of his next fixture
 # Bench Boost on whichever week the noise favoured, and with it the
 # chance to build a bench worth boosting.
 CHIP_MARGIN = 2.0
+# What holding a second-half chip is worth on top of its best ordinary week.
+# Double gameweeks are announced weeks ahead at most, so no projection here
+# can see them, and without this the plan spent Bench Boost on GW20 over a
+# 0.1-point edge. In 2025/26 a regular cheap enough for the bench averaged
+# 7.2 points in a double against 3.1 in a single: two doublers on the bench
+# are worth 8 more, a doubling captain about one more captain's score.
+DOUBLE_VALUE = {"bboost": 8.0, "3xc": 5.0}
+LAST_DOUBLE_GW = 36
 FT_CAP = 5
 HIT = 4
 MAX_PER_WEEK = 2
@@ -132,7 +142,8 @@ class Planner:
     caps: {pos: the most a cheap player in that position costs}.
     chips: [{"key": "bboost" | "3xc", "first": i, "last": i}] in week-index
         space, one per chip still available (a chip per half, so the same
-        chip may appear twice across the half boundary).
+        chip may appear twice across the half boundary). Optional "hold":
+        extra points from waiting, up to week index "hold_until".
     urgent: ids whose move justifies a hit in the first week - squad
         starters ruled out, and must-have signings. No hits otherwise.
     """
@@ -219,6 +230,8 @@ class Planner:
             best = 0.0
             for j in range(max(c["first"], after + 1), c["last"] + 1):
                 best = max(best, self.chip_gain(ids, j, c["key"]))
+            if after < c.get("hold_until", -1):
+                best += c["hold"]
             total += best
         return total
 
@@ -423,63 +436,13 @@ def baseline(planner):
 
 # --- from the live data -------------------------------------------------
 
-# Start chance beyond what the predicted line-up covers: his last few
-# matches say what his role is now, and each week further out drifts that
-# a quarter of the way back toward his season-long role - a dropped player
-# often wins his place back, a new starter often loses it.
-ROLE_WINDOW = 3
-ROLE_REVERT = 0.75
-ROLE_BOUNDS = (0.10, 0.92)   # the scorer's own benched / nailed values
-
-
-def start_chances(el, ctx, live, n):
-    """Start probability per week for n weeks, None where the scorer's
-    own predicted-line-up reading should stand (the next week, when the
-    line-up feed covers his club). All None without match history."""
-    rows = (live or {}).get(el["id"])
-    if not rows:
-        return [None] * n
-    started = [m.get("status") == "started" for m in rows]
-    pred = ctx.is_predicted(el)
-    known = pred is not None
-    if known:
-        # Next week's predicted line-up is the latest word on his role.
-        started.append(pred)
-    recent = sum(started[-ROLE_WINDOW:]) / len(started[-ROLE_WINDOW:])
-    season = sum(started) / len(started)
-    lo, hi = ROLE_BOUNDS
-    out = []
-    for j in range(n):
-        if j == 0 and known:
-            out.append(None)
-            continue
-        drift = 1 - ROLE_REVERT ** j
-        out.append(min(hi, max(lo, recent + (season - recent) * drift)))
-    return out
-
-
-def player_weeks(el, ctx, proj, market, baselines, priors, gws, live=None):
-    """Projected points per gameweek; a blank week is zero.
-
-    The scorer reads injury news only through the predicted line-up, so the
-    stated chance of playing is applied to the first week here, and a
-    player ruled out entirely is assumed to miss the next one too.
-    ponytail: flat guess at return dates; parse the news text's "expected
-    back" date if this proves too blunt."""
-    out = []
-    for gw, chance in zip(gws, start_chances(el, ctx, live, len(gws))):
-        s = transfers.candidate_score(el, ctx, proj, gw, market, baselines, priors,
-                                      p_start=chance)
-        out.append(s["total"] if s else 0.0)
-    status = el.get("status")
-    if status in ("u", "n"):
-        return [0.0] * len(out)
-    chance = el.get("chance_of_playing_next_round")
-    if chance is not None and out:
-        out[0] *= chance / 100.0
-        if chance == 0 and len(out) > 1:
-            out[1] *= 0.5
-    return out
+def player_weeks(el, ctx, proj, market, baselines, priors, gws):
+    """Projected points per gameweek; a blank week is zero."""
+    if el.get("status") in ("u", "n"):
+        return [0.0] * len(gws)
+    scores = (transfers.candidate_score(el, ctx, proj, gw, market, baselines, priors)
+              for gw in gws)
+    return [s["total"] if s else 0.0 for s in scores]
 
 
 def chip_instances(next_gw, used, length):
@@ -489,15 +452,19 @@ def chip_instances(next_gw, used, length):
     and Wildcard are not planned here - see the chip planner."""
     if used is None:
         return []
+    def hold(key):
+        return {"hold": DOUBLE_VALUE[key], "hold_until": LAST_DOUBLE_GW - next_gw}
+
     out = []
     half_end = 19 if next_gw <= 19 else 38
     for key in ("bboost", "3xc"):
         if not used.get(key):
             out.append({"key": key, "first": 0,
-                        "last": min(half_end - next_gw, length - 1)})
+                        "last": min(half_end - next_gw, length - 1),
+                        **(hold(key) if half_end == 38 else {})})
         if next_gw <= 19 and 20 - next_gw < length:
             out.append({"key": key, "first": 20 - next_gw,
-                        "last": min(38 - next_gw, length - 1)})
+                        "last": min(38 - next_gw, length - 1), **hold(key)})
     return out
 
 
@@ -558,7 +525,7 @@ def _total(planner, state):
 
 
 def build(ctx, squad_reports, proj, market, baselines, next_gw, bank,
-          sell_values, free_ts, used=None, captain_first=None, live=None, compare=None):
+          sell_values, free_ts, used=None, captain_first=None, compare=None):
     """The plan for the dashboard, or None when it cannot be trusted:
     unknown selling prices or free transfers, or no gameweeks left.
 
@@ -580,7 +547,7 @@ def build(ctx, squad_reports, proj, market, baselines, next_gw, bank,
         pid = el["id"]
         if pid not in squad and not transfers._eligible(el, ctx):
             continue
-        weeks = player_weeks(el, ctx, proj, market, baselines, priors, gws, live)
+        weeks = player_weeks(el, ctx, proj, market, baselines, priors, gws)
         if pid not in squad and sum(weeks[:h]) <= 0:
             continue
         rows[pid] = {"pos": ctx.pos(el), "club": ctx.team_name(el["team"]),
@@ -603,11 +570,72 @@ def build(ctx, squad_reports, proj, market, baselines, next_gw, bank,
             if el:
                 rows[pid] = {"pos": ctx.pos(el), "club": ctx.team_name(el["team"]),
                              "price": el["now_cost"] / 10.0}
-                values[pid] = player_weeks(el, ctx, proj, market, baselines, priors, gws, live)
+                values[pid] = player_weeks(el, ctx, proj, market, baselines, priors, gws)
         ids = frozenset(ids)
         out["compare"][name] = (sum(_display_points(planner, ids, i, None) for i in range(h))
                                 if ids <= set(rows) else None)
     return out
+
+
+def deck_squads(owned, swaps, pairings):
+    """The fifteen each suggested move leaves, named for build's `compare`."""
+    owned = frozenset(owned)
+    out = {"now": owned}
+    for i, s in enumerate(swaps):
+        out["swap", i] = (owned - {s["out"].element["id"]}) | {s["in"]["id"]}
+    for i, p in enumerate(pairings):
+        out["pair", i] = ((owned - {leg["out"].element["id"] for leg in p["legs"]})
+                          | {leg["in"]["id"] for leg in p["legs"]})
+        for leg in p["legs"]:
+            o, c = leg["out"].element["id"], leg["in"]["id"]
+            out["leg", o, c] = (owned - {o}) | {c}
+    return out
+
+
+def reprice_deck(plan, swaps, pairings, hit_cost=0, bank=0.0, limit=4):
+    """The suggested moves on the plan's own scale, best first.
+
+    The suggestion lists rank a move against one XI fixed for the whole
+    window. The plan picks the XI week by week, so the bench already covers
+    part of any upgrade, and the same pair read +15.0 on its card beside a
+    plan worth +10.8. Moves that no longer clear the bar are dropped.
+
+    A pair has to be a real alternative: not the plan's own signings again,
+    and not one good move carrying a weak one. Each move must add
+    TRANSFER_MARGIN to the other, unless the other cannot be afforded alone.
+    A tagged pair answers a question of its own and is not held to that."""
+    now = plan["compare"]["now"]
+
+    def priced(rows, kind):
+        out = []
+        for i, row in enumerate(rows):
+            total = plan["compare"].get((kind, i))
+            if total is not None and now is not None:
+                out.append({**row, "gain": total - now})
+        return sorted(out, key=lambda r: -r["gain"])
+
+    singles = [s for s in priced(swaps, "swap") if s["gain"] > transfers.MIN_CASE_GAIN]
+    signed = {m["in"] for w in plan.get("weeks", ()) for m in w["moves"]}
+
+    def earns_both(p):
+        if p["gain"] <= 2 * transfers.MIN_CASE_GAIN:
+            return False
+        for leg in p["legs"]:
+            if leg["in"]["id"] in signed:
+                return False
+            alone = plan["compare"].get(("leg", leg["out"].element["id"], leg["in"]["id"]))
+            if (alone is not None and leg["spend"] <= bank + 1e-9
+                    and p["gain"] - (alone - now) < TRANSFER_MARGIN):
+                return False
+        return True
+
+    ranked = priced(pairings, "pair")
+    pairs = transfers.distinct_pairs(
+        [p for p in ranked if not p.get("tag") and earns_both(p)], limit)
+    sold = [{leg["out"].element["id"] for leg in p["legs"]} for p in pairs]
+    pairs += [p for p in ranked if p.get("tag")
+              and {leg["out"].element["id"] for leg in p["legs"]} not in sold]
+    return singles, [{**p, "after_hit": p["gain"] - hit_cost} for p in pairs]
 
 
 # A planned move's note says waiting avoided something only when the
@@ -624,10 +652,10 @@ def describe(planner, best, idle, gws, ctx=None, proj=None, captain_first=None):
     """The finished plan as plain data for the page.
 
     `captain_first` is the captain the page already recommends for the
-    first week. The plan's own pick uses the transfer scorer, which can
-    differ from the captaincy card's history-backed one; one page naming
-    two captains for the same week would be a contradiction, so the first
-    week defers to the card whenever that player starts in the plan."""
+    first week. Both use the same scorer, but the plan's first-week moves can
+    change who ranks top; one page naming two captains for the same week
+    would be a contradiction, so the first week defers to the card whenever
+    that player starts in the plan."""
     def name(p):
         return ctx.players[p]["web_name"] if ctx else str(p)
 
@@ -711,7 +739,8 @@ def describe(planner, best, idle, gws, ctx=None, proj=None, captain_first=None):
         options = [(planner.chip_gain(ids, j, c["key"]), j) for j in span]
         if options:
             gain, j = max(options)
-            held.append({"key": c["key"], "gw": gws[j], "gain": gain})
+            held.append({"key": c["key"], "gw": gws[j], "gain": gain,
+                         "for_double": planner.h - 1 < c.get("hold_until", -1)})
             # A move made for that later chip - a bench that plays on Bench
             # Boost week - gains little inside the plan and reads as
             # pointless unless its worth to the chip is shown with it.

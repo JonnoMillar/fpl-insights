@@ -17,8 +17,7 @@ Axes, and where each number actually comes from:
                       the game.
   * Goal threat     - the player's own expected-goal-involvement rate
                       (goals + assists) per 90, blended toward last season
-                      while this season is thin, the same blend
-                      analysis.expected_points applies to xg90/xa90. This
+                      while this season is thin. This
                       used to be exp_goals from expected_points, which
                       already carries fixture_mult and a share-of-minutes
                       discount inside it - counting fixture quality and
@@ -162,8 +161,7 @@ def _duty_active(ctx, r, field):
 
 def _blended_goal_threat(r):
     """This player's own expected-goal-involvement rate per 90, blended
-    toward last season while this season is thin - the same blend
-    analysis.expected_points applies to xg90/xa90, but with no fixture
+    toward last season while this season is thin, with no fixture
     multiplier or minutes share folded in, so this stays a read on the
     player alone (see the module docstring's Goal threat entry)."""
     xgi90 = r.xgi90

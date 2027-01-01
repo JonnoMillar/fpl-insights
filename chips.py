@@ -74,17 +74,9 @@ def build_pool(ctx, proj, market, baselines, start_gw, weeks, exclude_ids=()):
     start_probability is too low to be worth a squad slot regardless of
     rate stats.
 
-    Pure windowed points, for every caller including Wildcard (L7): the
-    form/underlying-numbers nudge transfers.case_score adds on top of that
-    for a single transfer decision used to be mixed in here too, but that
-    nudge is a cross-position adjustment (it penalises defenders and
-    keepers against midfielders and forwards) and a formation choice is
-    exactly the place a cross-position bias cannot be allowed to leak in.
-
-    Known limitation: start_probability is a single as-of-now estimate,
-    not a per-gameweek one, so a player out injured today but nailed-on
-    again by mid-window can be wrongly excluded here. No per-gameweek
-    availability model exists yet to fix this properly."""
+    Known limitation: the start_probability cut is for the next gameweek
+    only, so a player out today but back by mid-window is left out here even
+    though the windowed total would score his return."""
     priors = transfers.positional_priors(ctx)
     exclude_ids = set(exclude_ids)
     pool = []
@@ -283,15 +275,7 @@ def wildcard(ctx, all_reports, proj, market, baselines, next_gw, budget):
     Own players and candidates are scored by the identical function
     (transfers.windowed_candidate_score, pure windowed points - see
     build_pool for why the case_score form/underlying-numbers nudge is not
-    mixed in here, L7) - previously the own squad was scored by
-    analysis.windowed_ep, a richer,
-    match-history-backed model, while candidates got the cheaper
-    bootstrap-only one. transfers.suggest already avoids exactly that
-    asymmetry for single transfers with a comment explaining why; wildcard
-    didn't, and the result was a rebuild that read as "sell everyone" far
-    more often than the numbers actually supported - whichever side of
-    that mismatch scored systematically higher always won, real quality
-    aside. One scorer for both sides means an own player who is still
+    mixed in here, L7). One scorer for both sides means an own player who is still
     genuinely one of the best in his position and price range now gets
     kept, rather than out-competed by a candidate measured on a different
     scale.

@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 import fplapi
+import playing_time
 
 # FPL awards 2 points for hitting a defensive-contribution threshold in a
 # match. Defenders need 10 (clearances, blocks, interceptions, tackles);
@@ -410,49 +411,8 @@ class PlayerReport:
         }
 
     def start_probability(self, ctx):
-        """A continuous read on whether this player takes the pitch, rather
-        than the three-bucket guess (start / bench / average) the rest of
-        this module used to make from `ctx.is_predicted`.
-
-        FFS's predicted lineup is the strongest signal once it exists, since
-        it is someone's actual judgement call, not a rate. Before it exists
-        for a gameweek, the season's own start rate stands in - a short
-        injury already falls out of that rate rather than counting against
-        it, because `appearances` only counts games with minutes. What it
-        cannot cover is a player with barely any *current*-season history at
-        all - a fresh signing, or a long injury spanning most of the season
-        so far - so that case blends in last season's rate instead, the same
-        way the xG/xA rates already do while this season is thin. FPL's own
-        fitness flag (`chance_of_playing_next_round`) then scales the result
-        down for a doubt regardless of which source set it."""
-        el = self.element
-        pred = ctx.is_predicted(el)
-        if pred is True:
-            base = 0.92
-        elif pred is False:
-            base = 0.10
-        elif self.appearances >= THIN_APPEARANCES:
-            base = self.start_rate
-        else:
-            ls = self.last_season()
-            if ls and ls["starts"] and ls["minutes"] >= 900:
-                # No per-match log survives from a past season, only season
-                # totals - minutes/90 stands in for games involved in, which
-                # is close enough for a fallback prior.
-                prior = min(1.0, ls["starts"] / max(1.0, ls["minutes"] / 90.0))
-            else:
-                # No reliable anchor either way - neutral, not a guess dressed
-                # up as one. A single appearance this season is not enough
-                # evidence on its own to trust fully, whichever way it points.
-                prior = 0.5
-            base = (
-                (self.appearances / THIN_APPEARANCES) * self.start_rate
-                + (1 - self.appearances / THIN_APPEARANCES) * prior
-                if self.appearances else prior
-            )
-        chance = el.get("chance_of_playing_next_round")
-        fitness = (chance / 100.0) if chance is not None else 1.0
-        return max(0.03, min(0.98, base * fitness))
+        """Chance he starts the next gameweek - see playing_time."""
+        return playing_time.estimate(self.element, ctx).start
 
 
 def build_player(ctx, player_id, ttl=fplapi.DEFAULT_TTL):
@@ -545,10 +505,6 @@ def league_ownership(squads):
 # Below this many minutes, per-90 rates are noise and are labelled as such.
 # Three full matches is the point where a rate stops being one good cameo.
 THIN_SAMPLE_MINUTES = 270
-
-# Below this many games actually played, a start rate is still mostly luck of
-# the draw - PlayerReport.start_probability blends toward last season below it.
-THIN_APPEARANCES = 4
 
 
 def chip_window(next_gw, cap=8):
@@ -843,13 +799,9 @@ GC_PENALTY_POS = ("GKP", "DEF")   # -1 per 2 goals conceded
 SAVE_POINTS_PER = 3.0             # +1 per 3 saves, GKP only
 YELLOW_CARD_POINTS = -1.0
 
-# Chance of a late cameo when a player does not start, given as `pred` from
-# `ctx.is_predicted`. A predicted starter who drops out (True) more often
-# means rested or missing entirely than a genuine late run-out; someone who
-# was never the predicted starter (False/None) is more often a real rotation
-# option who does get thrown on.
-CAMEO_PROB_DOUBT = 0.2
-CAMEO_PROB_ROTATION = 0.5
+# Keepers make fewer points from saves than saves / 3 says: the odd one or two
+# left over each match score nothing.
+SAVES_ROUNDING = 0.8
 
 
 def expected_gc_penalty(opp_xg, max_k=10):
@@ -874,13 +826,11 @@ ASSIST_BPS = 9
 CS_BPS = {"GKP": 12, "DEF": 12}
 
 # Bonus is not earned directly - the three highest BPS scores in a match take
-# 3, 2 and 1. So the mapping from a player's BPS to the bonus he actually
-# collects is a saturating curve, and this one is fitted rather than guessed:
-# least squares over eleven players across all four positions, using last
-# season's BPS per match against bonus per match. SSE 0.12.
-#
-#     bonus = 2.5 / (1 + exp(-(bps - 28.5) / 6.5))
-BONUS_L, BONUS_MID, BONUS_K = 2.5, 28.5, 6.5
+# 3, 2 and 1. This curve is fitted on single matches, every 2025/26 and
+# 2026/27 appearance: next to nothing below 20 BPS, 1 at about 29, 1.5 at 31.
+# The one it replaced was fitted on season averages, which are far smoother
+# than matches, and paid out three times the bonus players really earn.
+BONUS_L, BONUS_MID, BONUS_K = 3.0, 31.0, 4.0
 
 
 def bonus_from_bps(bps):
@@ -910,54 +860,50 @@ def other_bps_per90(el, ctx, minutes):
     return max(0.0, per90(max(0.0, el.get("bps", 0) - events), minutes))
 
 
-def expected_bonus(pos, share, exp_goals, exp_assists, cs_prob, other_bps90,
-                   p60):
-    """Expected bonus points, built from the same parts as the rest of the
-    projection.
+def expected_bonus(pos, goals, assists, cs_prob, other_bps):
+    """Expected bonus points in a match he starts.
+
+    `goals` and `assists` are what he is expected to return in that match and
+    `other_bps` what he collects from everything else, appearance included
+    (see other_bps_per90).
 
     Averaging BPS first and mapping once would be wrong: the curve bends, so a
     striker who either scores or does nothing is not the same as one who
     reliably does something middling. Instead the plausible match outcomes are
-    enumerated - nought, one or two goals, an assist or not, a clean sheet or
+    enumerated - nought to three goals, an assist or not, a clean sheet or
     not - each scored for BPS and mapped to bonus, then weighted by how likely
-    it is. That is why a forward with a real chance of scoring now carries
-    expected bonus even when he has none on record.
-
-    `p60` (probability of reaching 60 minutes) weights the 6-vs-3 appearance
-    BPS split and the clean-sheet BPS, in place of a hard minutes>=60 cliff."""
-    if share <= 0:
-        return 0.0
-    appearance_bps = p60 * 6.0 + (1 - p60) * 3.0
-    base = appearance_bps + other_bps90 * share
-    goal_bps = GOAL_BPS.get(pos, 12)
-    cs_bps = CS_BPS.get(pos, 0) * p60
-
-    # Poisson for goals, Bernoulli for the rest.
-    lam = max(0.0, exp_goals)
-    p_goals = []
-    for k in range(3):
-        p = math.exp(-lam) * lam ** k / math.factorial(k)
-        p_goals.append(p)
+    it is."""
+    goal_bps, cs_bps = GOAL_BPS.get(pos, 12), CS_BPS.get(pos, 0)
+    lam = max(0.0, goals)
+    p_goals = [math.exp(-lam) * lam ** k / math.factorial(k) for k in range(3)]
     p_goals.append(max(0.0, 1.0 - sum(p_goals)))  # 3+, treated as 3
-    p_assist = min(0.95, max(0.0, 1.0 - math.exp(-max(0.0, exp_assists))))
-    p_cs = min(1.0, max(0.0, cs_prob))
-
+    p_assist = 1.0 - math.exp(-max(0.0, assists))
+    p_cs = min(1.0, max(0.0, cs_prob)) if cs_bps else 0.0
     total = 0.0
-    for goals, pg in enumerate(p_goals):
-        if pg <= 0.0005:
-            continue
+    for scored, pg in enumerate(p_goals):
         for assisted, pa in ((1, p_assist), (0, 1.0 - p_assist)):
-            if pa <= 0.0005:
-                continue
             for clean, pc in ((1, p_cs), (0, 1.0 - p_cs)):
-                if cs_bps == 0 and clean == 1:
-                    continue
-                weight = pg * pa * (pc if cs_bps else (1.0 if clean == 0 else 0.0))
-                if weight <= 0.0005:
-                    continue
-                bps = base + goals * goal_bps + assisted * ASSIST_BPS + clean * cs_bps
-                total += weight * bonus_from_bps(bps)
+                total += pg * pa * pc * bonus_from_bps(
+                    other_bps + scored * goal_bps + assisted * ASSIST_BPS + clean * cs_bps)
     return total
+
+
+# Defensive actions bunch up - a man averaging 8 has matches of 3 and of 15 -
+# so the count is spread wider than a Poisson would put it.
+DEFCON_SPREAD = 12.0
+
+
+def defcon_chance(mean, threshold):
+    """Chance a player averaging `mean` defensive actions reaches `threshold`
+    in a match: the upper tail of a negative binomial."""
+    if mean <= 0:
+        return 0.0
+    p = DEFCON_SPREAD / (DEFCON_SPREAD + mean)
+    term, below = p ** DEFCON_SPREAD, 0.0
+    for k in range(threshold):
+        below += term
+        term *= (DEFCON_SPREAD + k) / (k + 1) * (1 - p)
+    return max(0.0, 1.0 - below)
 
 
 def team_attack_baselines(ctx, league_avg=1.45):
@@ -993,166 +939,19 @@ def team_attack_baselines(ctx, league_avg=1.45):
     return out
 
 
-def expected_points(r, ctx, proj, gw, market=None, baselines=None,
-                    league_avg_xg=1.45):
-    """A player's expected points for one gameweek.
+def expected_points(r, ctx, proj, gw, market=None, baselines=None):
+    """One squad player's expected points for one gameweek.
+
+    The same scorer as every transfer target (transfers.candidate_score).
+    Squad players used to have a richer one of their own, so a player's
+    projection changed with who owned him and the page compared two
+    yardsticks.
 
     FPL publish `ep_next`, but it is not usable: 26 distinct values across 515
     players, a maximum of 4.0 for anyone including Haaland, and identical to
-    `ep_this` for 578 of 612. So this is built here, from parts that are all
-    free and all explainable.
-
-    Where the betting market has priced the fixture it is preferred over the
-    model, for both halves of the calculation:
-
-      clean sheet   the market's implied probability, derived from the
-                    opponent's expected goals; Scout's model only as fallback
-      attack        the market's expected goals for this club in this match,
-                    against the club's own seasonal norm, giving a multiplier
-                    applied to the player's own xG and xA rates separately
-      bonus         his own bonus per 90, which is the part FPL's own
-                    projection ignores entirely and which is worth a point a
-                    game to a premium
-
-    A market line has money behind it and a model does not, which is the whole
-    argument for preferring it. Everything still carries a source label so a
-    number that came from a model is never mistaken for one that was priced.
-    """
-    el = r.element
-    club = ctx.team_name(el["team"])
-    fixture, mk = ctx.scoring_fixture(el, proj, gw, market)
-    if not fixture and not mk:
-        return None
-
-    # A continuous read on whether he plays, not three fixed guesses - a
-    # start earns close to what he plays when he does start; missing the XI
-    # still carries a chance of a late cameo rather than a hard zero.
-    start_prob = r.start_probability(ctx)
-    avg_start_minutes = (
-        min(90.0, sum(h["minutes"] for h in r.history if h["starts"]) / r.starts)
-        if r.starts else 75.0
-    )
-    cameo_prob = (
-        CAMEO_PROB_DOUBT if ctx.is_predicted(el) is True else CAMEO_PROB_ROTATION
-    )
-    p_cameo = (1 - start_prob) * cameo_prob
-    # Probability of reaching the 60-minute clean-sheet/bonus threshold: he
-    # has to start, and then (if his starts themselves run short) actually
-    # last that long within one.
-    p60 = start_prob * (1.0 if avg_start_minutes >= 60 else avg_start_minutes / 60.0)
-    minutes = start_prob * avg_start_minutes + p_cameo * 8.0
-    minutes = max(0.0, min(90.0, minutes))
-    share = minutes / 90.0
-
-    # --- fixture quality, market first ---
-    baseline = (baselines or {}).get(el["team"], league_avg_xg)
-    # `market` only ever prices the imminent round, so it is only trustworthy
-    # when the opponent it names matches the fixture actually being asked
-    # about here - otherwise a call for a later gameweek would silently reuse
-    # next week's market line for every week after it. Same guard ticker.py
-    # already applies for the same reason.
-    mk_matches = bool(mk and fixture and mk.get("opp") == fixture.get("opp"))
-    if mk_matches:
-        team_xg, xg_source = mk["xg"], "market"
-    elif fixture:
-        team_xg, xg_source = float(fixture.get("g") or league_avg_xg), "model"
-    elif mk:
-        team_xg, xg_source = mk["xg"], "market"
-    else:
-        team_xg, xg_source = league_avg_xg, "average"
-    # Bounded: one strange line should not triple a projection.
-    fixture_mult = max(0.5, min(2.0, team_xg / baseline)) if baseline else 1.0
-
-    # --- clean sheet, market first ---
-    if mk_matches:
-        cs_prob, cs_source = mk["cs"] / 100.0, "market"
-    elif fixture:
-        cs_prob, cs_source = float(fixture.get("cs") or 0) / 100.0, "model"
-    elif mk:
-        cs_prob, cs_source = mk["cs"] / 100.0, "market"
-    else:
-        cs_prob, cs_source = 0.0, "none"
-
-    # --- opponent's attack, for the goals-conceded penalty and saves ---
-    if mk_matches:
-        opp_xg = max(0.15, mk["total"] - team_xg)
-    elif fixture:
-        opp_row = proj.get((fixture.get("opp"), gw))
-        opp_xg = (float(opp_row["g"]) if opp_row and opp_row.get("g") is not None
-                 else league_avg_xg)
-    elif mk:
-        opp_xg = max(0.15, mk["total"] - team_xg)
-    else:
-        opp_xg = league_avg_xg
-
-    # --- the player's own rates, blended with last season while thin ---
-    xg90, xa90 = per90(r.xg, r.minutes), per90(r.xa, r.minutes)
-    other_bps90 = other_bps_per90(el, ctx, r.minutes)
-    ls = r.last_season()
-    if r.minutes < THIN_SAMPLE_MINUTES and ls and ls["minutes"] >= 900:
-        blend = r.minutes / THIN_SAMPLE_MINUTES
-        xg90 = blend * xg90 + (1 - blend) * per90(ls["xg"], ls["minutes"])
-        xa90 = blend * xa90 + (1 - blend) * per90(ls["xa"], ls["minutes"])
-
-    exp_goals = xg90 * share * fixture_mult
-    exp_assists = xa90 * share * fixture_mult
-    goals_pts = exp_goals * GOAL_POINTS.get(r.pos, 4)
-    assists_pts = exp_assists * ASSIST_POINTS
-    attack = goals_pts + assists_pts
-
-    # Branch-wise expectation, not the 60-minute rule applied to the mixture's
-    # mean: a start earns full clean-sheet eligibility and 2 appearance
-    # points, a cameo earns neither CS nor more than 1.
-    defence = p60 * cs_prob * CS_POINTS.get(r.pos, 0)
-    appearance = start_prob * 2.0 + p_cameo * 1.0
-    hit_rate = (r.defcon_hits / r.appearances) if r.appearances else 0.0
-    # hit_rate is already per appearance (appearances includes short
-    # cameos), so weighting it by share double-counts minutes; weight by
-    # the probability of starting instead.
-    defcon = hit_rate * DEFCON_POINTS * start_prob
-    bonus = expected_bonus(r.pos, share, exp_goals, exp_assists, cs_prob,
-                           other_bps90, p60)
-
-    # Four scoring events the parts above never touch - and biased, not
-    # random, omissions: leaving them out under-projects every keeper and
-    # over-projects defenders on leaky sides (see L6).
-    gc = -expected_gc_penalty(opp_xg) * p60 if r.pos in GC_PENALTY_POS else 0.0
-    saves90 = per90(el.get("saves", 0), el.get("minutes", 0))
-    save_mult = max(0.6, min(1.6, opp_xg / league_avg_xg)) if league_avg_xg else 1.0
-    saves_pts = (saves90 * share * save_mult) / SAVE_POINTS_PER if r.pos == "GKP" else 0.0
-    yellow90 = per90(el.get("yellow_cards", 0), el.get("minutes", 0))
-    cards = yellow90 * share * YELLOW_CARD_POINTS
-
-    total = attack + defence + appearance + defcon + bonus + gc + saves_pts + cards
-    return {
-        "total": total,
-        "attack": attack,
-        "goals": goals_pts,
-        "assists": assists_pts,
-        "defence": defence,
-        "appearance": appearance,
-        "defcon": defcon,
-        "bonus": bonus,
-        "gc": gc,
-        "saves": saves_pts,
-        "cards": cards,
-        "exp_goals": exp_goals,
-        "exp_assists": exp_assists,
-        "minutes": minutes,
-        "cs": cs_prob * 100,
-        "cs_source": cs_source,
-        "team_xg": team_xg,
-        "xg_source": xg_source,
-        "opp_xg": opp_xg,
-        "baseline": baseline,
-        "fixture_mult": fixture_mult,
-        # The fixture itself - who and where - is always this gameweek's own
-        # truth, not something only the market can price, so it comes from
-        # `fixture` whenever one exists; `mk` only fills in on the rare
-        # fixture the model has no row for at all.
-        "opponent": fixture.get("opp") if fixture else mk["opp"],
-        "home": (fixture.get("ven") or "H").upper() == "H" if fixture else mk["home"],
-    }
+    `ep_this` for 578 of 612."""
+    import transfers  # imports this module
+    return transfers.candidate_score(r.element, ctx, proj, gw, market, baselines)
 
 
 def windowed_ep(r, ctx, proj, market, baselines, start_gw, weeks=8):

@@ -22,7 +22,7 @@ git diff --check
 python -m http.server 8766 --bind 127.0.0.1  # local browser verification; stop afterwards
 ```
 
-config.json selects the manager and league. API responses and image assets are cached in .cache/. A fresh build fetches public data and also updates price_history.json; use a temporary --out path for checks when appropriate. Do not publish an incomplete or unverified generated artifact.
+config.json selects the manager and league. API responses and image assets are cached in .cache/. A fresh build fetches public data and also updates price_history.json and availability.json; use a temporary --out path for checks when appropriate. Do not publish an incomplete or unverified generated artifact.
 
 ## File map
 

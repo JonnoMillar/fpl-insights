@@ -266,7 +266,10 @@ is withheld if its eight-week planning window contains a double gameweek, and
 missing projections are reported rather than replaced by repeated market odds.
 Blank weeks are distinguished from unavailable fixture data in the player profile.
 The budget-based Free Hit and Wildcard search is approximate; owned-XI selection
-is exact for a legal fifteen. Projections are estimates, not backtested forecasts.
+is exact for a legal fifteen. Projections are estimates: replayed against
+2025/26 and 2026/27 results, one player-week is typically off by about 2.6
+points, so small projected gains mean little. See
+[`docs/audits/2027-01-01-model-review.md`](docs/audits/2027-01-01-model-review.md).
 
 ## Licence
 

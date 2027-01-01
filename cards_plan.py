@@ -350,7 +350,8 @@ def plan_card(plan, ctx, shirts, badges, photos=None):
             f"only for an urgent move this week. A banked free transfer at the end is worth "
             f"{plan['ft_value']:g}. Later weeks count for less. Cheap bench slots stay cheap "
             f"unless a two-move restructure moves them. Chips play only when their week "
-            f"beats waiting by {plan['chip_margin']:g}. Re-planned at every update.")
+            f"beats waiting by {plan['chip_margin']:g}, counting a likely double gameweek "
+            f"in the second half. Re-planned at every update.")
     ft = weeks[0]["ft_before"]
     return (
         f'<style>{kit_css}</style>'

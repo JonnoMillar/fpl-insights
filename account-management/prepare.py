@@ -14,6 +14,7 @@ import ffs
 import fplapi
 import odds
 import planner
+import playing_time
 import scout
 import squadbuilder
 import transfers
@@ -195,13 +196,14 @@ def main(ttl):
     live = scout.season_live(ctx, gw - 1, ttl=ttl)
     if not fplapi.HEALTH.get("Scout history", {}).get("ok"):
         raise ValueError("Historical gameweek coverage incomplete; comparison withheld")
+    ctx.match_log = playing_time.match_log(ctx, live)
     baselines = analysis.team_attack_baselines(ctx)
     priors = transfers.positional_priors(ctx)
     candidates, watch = [], []
     for el in ctx.players.values():
         if el.get("minutes", 0) < 180 or el.get("starts", 0) < 2:
             continue
-        points = planner.player_weeks(el, ctx, proj, market, baselines, priors, gws, live)
+        points = planner.player_weeks(el, ctx, proj, market, baselines, priors, gws)
         recent = (live.get(el["id"]) or [])[-3:]
         row = {"id": el["id"], "name": el["web_name"], "pos": ctx.pos(el),
                "club": ctx.team_name(el["team"]), "cost": el["now_cost"],

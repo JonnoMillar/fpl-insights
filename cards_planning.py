@@ -274,7 +274,7 @@ def _plan_bench_boost(plan):
     held = next((c for c in plan.get("held_chips", []) if c["key"] == "bboost"), None)
     if held:
         return {"gw": held["gw"], "ep": held["gain"], "series": series,
-                "week": None, "held": True}
+                "week": None, "held": True, "for_double": held.get("for_double")}
     return None
 
 
@@ -359,7 +359,11 @@ def chip_planner_card(fh, tc, bb, wc, used, xi, bench, ctx, badges, shirts,
                               tc["confidence"]))
 
     plan_bb = _plan_bench_boost(plan)
-    if plan_bb and plan_bb["held"]:
+    if plan_bb and plan_bb["held"] and plan_bb["for_double"]:
+        body = ('<p class="cp-gw">Hold</p>'
+                '<p class="cp-reason">for a double gameweek</p>')
+        cards.append(_cp_card("Bench Boost", used.get("bboost"), body, None))
+    elif plan_bb and plan_bb["held"]:
         body = (
             f'<p class="cp-gw">Hold: GW{plan_bb["gw"]}</p>'
             f'<p class="cp-reason tnum"><b>+{plan_bb["ep"]:.1f}</b> xP &middot; '

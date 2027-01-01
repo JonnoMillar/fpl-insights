@@ -382,11 +382,7 @@ def raw_rows(ctx, pos, live, min_minutes=1, proj=None, next_gw=None,
     feed the `xp` column (plan §2.8: the dashboard's one shared expected-
     points model, transfers.candidate_score, appears here as a column
     never an axis or a sort default - a second scorer is not being
-    introduced). Deliberately called *without* per-player match history,
-    the same choice chips.py already makes for market-wide candidate pools
-    rather than one manager's owned fifteen (see shared-scorer-architecture
-    memory) - Scout compares many players symmetrically, none of them the
-    "owned squad" that history-backed scoring exists to protect. Omit any
+    introduced). Omit any
     of the five and every row's xp is 0.0, which is the honest value for
     "no fixture is priced for this gameweek" rather than a placeholder."""
     rows = []

@@ -1,6 +1,21 @@
 # HANDOFF — FPL Insights
 
-Last updated: 25 November 2026 (Squad opening stage published to origin/main and live). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
+Last updated: 1 January 2027 (model review, published to main). Older checkpoint detail lives in git history (`git log -p docs/HANDOFF.md`).
+
+## Model review, 1 January 2027 (published to main)
+
+Every suggestion since GW3 scored against results, a two-season backtest, and the best teams. Findings and limits: [`docs/audits/2027-01-01-model-review.md`](audits/2027-01-01-model-review.md).
+
+- Faults: starters projected 4.46 against 3.22 actual (defensive contributions and bonus), predicted line-ups treated as near-certain, swaps shown on gains that are noise, chips spent without allowing for double gameweeks.
+- Fixes: `playing_time.py` (one start and minutes model), refitted defensive-contribution and bonus curves, one scorer (`transfers.candidate_score`; `analysis.expected_points` wraps it), a 4-point bar for a move and 8 for a pair, chip hold value, deck gains priced on the plan's scale (`planner.reprice_deck`). `ctx.match_log` must be set before anything is scored.
+- Players back from injury: `playing_time.record_absences` saves each gameweek's ruled-out players to `availability.json` (committed by CI, backfilled GW1-18) and `match_log` skips those matches. Without the file they look dropped. More accurate for those players (8-GW bias -4.9 to -0.9 and -2.9 to -0.4), but no proven gain in simulated points.
+- Alternatives deck: `transfers.pair_suggestions(limit=None)` hands every distinct pair to `planner.reprice_deck`, which drops pairs reusing the plan's signings or carrying a move worth under 3 points (unless it funds the other).
+- Verified 1 January on live GW19 data: 172 tests, full build with every source OK, Playwright at 1440/375/320 with no page overflow or console errors. Repeated on a fresh GW20 build after the deadline, before pushing.
+- Simulated against the live model (before the injury fix): +1.52 ± 0.40 points a gameweek, ahead in all three periods. The simulation excludes chips.
+- `projections.json` keeps its interface; its numbers are lower. The phone-alert project only ranks by them, so nothing changes there.
+- `account-management/prepare.py` was moved to the new signatures but not run.
+- Replaces branch `claude/defcon-hit-rate` (`8e2b346`).
+- Next: double gameweeks. Planning is withheld whenever one falls in the eight-week window (last season GW26, 33, 36).
 
 ## Top 10k moved back to Scout, published 23 December 2026
 
@@ -139,7 +154,6 @@ Canvas mechanics:
 
 ## Seen, not fixed
 
-- Two scorers: Squad pitch uses match-history xP, the plan uses the season-based transfer scorer (66.1 vs 70.0 for the same XI on 21 Oct). The Starting XI "i" says so. Consolidation not started. The Wildcard card no longer mixes them (fixed 3 Nov: `planner.build(compare=...)` scores the rebuild on the plan's scorer); the chip model still picks the rebuild squad and its week.
 - Remaining copy issues: `docs/audits/2026-10-21-repetitive-copy.md` (the clear cuts are done in `d5c10b3`).
 
 ## Transfer planner (current rules)
@@ -148,7 +162,7 @@ Canvas mechanics:
 - Hits: only in the coming week and only when urgent (starter-priced player ruled out or ≤25% chance, or a must-have signing: top-five xGI/90 at his position, 450+ minutes, MID/FWD, next fixture difficulty ≤3).
 - Enablers: cheap = position's cheapest starting price + 0.5. Never upgrade an enabler who stays on the bench, unless a Bench Boost follows in the plan. Enabler to a cheap starter is allowed.
 - Chips: judged undiscounted against their best later week; played only if 2 points better. Bench Boost and Triple Captain planned; Free Hit and Wildcard not.
-- Start chance: last 3 matches plus next week's predicted line-up, drifting 25% back to the season rate each week (`planner.start_chances`).
+- Start chance and minutes: `playing_time.py`, for every player. Second-half Bench Boost and Triple Captain wait for a double gameweek (`DOUBLE_VALUE`) until GW36.
 - Never sells a player it signed or buys back one it sold. Hero action comes from `next_action.choose(plan, ...)`; the next-week preview uses the plan's XI, bench and armbands via `next_squad.from_plan`.
 
 ### Wildcard + Bench Boost (analysis only, not built)
